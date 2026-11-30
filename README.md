@@ -77,6 +77,13 @@ Tablas:
 - **Panel del profesor (`/panel/` y `/panel/<code>`):** para usar el panel de control en vivo, el profesor debe registrarse primero en `/auth/registro` (con rol `profesor`) e iniciar sesión en `/auth/login`. Todas las rutas de `/panel/*` exigen sesión real y verifican que la partida pertenezca al profesor autenticado (`host_id`).
 - **Limitación conocida (acceso rápido en salón):** si un alumno se une con un apodo nuevo (sin cuenta registrada en `/auth/registro`), entra directo con solo escribir su nombre para agilizar la dinámica en clase; si otro alumno escribe ese mismo apodo sin contraseña, podrá recuperar ese tablero. En cambio, si el nombre pertenece a una cuenta registrada con contraseña real (`/auth/registro`), `/salas/crear` y `/salas/unirse` exigen haber iniciado sesión previamente (`/auth/login`) para evitar suplantación.
 
+## Frontend del juego (tablero, pantalla del profe y prueba de humo)
+
+- **Tablero del alumno (`/salas/<code>/jugador`):** casillas de 4×4 con la imagen de cada carta, frijol al tocar, carta actual arriba y botón fijo **¡Lotería!** abajo. Consulta `GET /api/games/<code>/state` cada ~1.5 s y manda `POST /api/games/<code>/claim`. Las marcas se guardan en el navegador (`localStorage`) y solo se celebra una victoria si el servidor responde `valid: true` o `/state` trae `winner`. `claim` usa la sesión de Flask: si el alumno no tiene cuenta con sesión iniciada, el botón le pide iniciar sesión.
+- **Pantalla grande del profesor (`/pantalla/<code>`):** solo lectura y sin login, para el proyector. Sala de espera con código gigante y jugadores; en juego, la carta actual en grande con animación y las últimas 6 cartas; al confirmarse un ganador, animación de victoria con confeti. Atajos: `F` pantalla completa, `Esc` cierra la animación. El profesor la abre desde su panel o desde la sala.
+- **Imágenes de las cartas:** `app/static/images/cartas/<número>.webp` (1 a 54). Sin CDN ni fuentes externas: todo viaja en la imagen de Docker. El `Dockerfile` falla el build si falta alguna carta o archivo del frontend.
+- **Prueba de humo:** `python3 scripts/smoke_frontend.py [URL]` (solo biblioteca estándar; necesita `init-db` y `seed-cards`). Corre en GitHub Actions con `.github/workflows/smoke-frontend.yml`: construye la imagen, revisa que los estáticos estén dentro, levanta la app con Postgres y recorre un juego completo hasta la victoria.
+
 ## Estructura de carpetas
 
 ```
