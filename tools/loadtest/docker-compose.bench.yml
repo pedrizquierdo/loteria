@@ -1,0 +1,60 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${BENCH_DB_USER:?BENCH_DB_USER required}
+      POSTGRES_PASSWORD: ${BENCH_DB_PASSWORD:?BENCH_DB_PASSWORD required}
+      POSTGRES_DB: ${BENCH_DB_NAME:?BENCH_DB_NAME required}
+    volumes:
+      - bench_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - bench_net
+
+  app:
+    build:
+      context: ../..
+      target: prod
+    image: loteria-bench-prod:local
+    environment:
+      APP_ENV: production
+      PORT: "5000"
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
+      GUNICORN_THREADS: ${GUNICORN_THREADS:-4}
+      SECRET_KEY: ${BENCH_SECRET_KEY:?BENCH_SECRET_KEY required}
+      ALLOW_INSECURE_LOCAL_DB: "1"
+      DATABASE_URL: postgresql+psycopg2://${BENCH_DB_USER}:${BENCH_DB_PASSWORD}@db:5432/${BENCH_DB_NAME}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - bench_net
+
+  proxy:
+    image: nginx:alpine
+    ports:
+      - "127.0.0.1:${BENCH_HTTPS_PORT:-5443}:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${BENCH_CERTS_DIR:?BENCH_CERTS_DIR required}:/etc/nginx/certs:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - bench_net
+
+volumes:
+  bench_pgdata:
+
+networks:
+  bench_net:
+    driver: bridge
