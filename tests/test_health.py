@@ -25,3 +25,18 @@ def test_health_reporta_fallo_si_la_base_no_responde(client_sin_db):
     assert response.status_code == 503
     assert data["status"] == "degraded"
     assert data["database"].startswith("error")
+
+
+def test_health_expone_x_deployment_id_solo_si_railway_deployment_id_esta_definido(
+    client, monkeypatch
+):
+    monkeypatch.delenv("RAILWAY_DEPLOYMENT_ID", raising=False)
+    resp_local = client.get("/health")
+    assert resp_local.status_code == 200
+    assert "X-Deployment-Id" not in resp_local.headers
+
+    monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID", "dep-prod-12345")
+    resp_prod = client.get("/health")
+    assert resp_prod.status_code == 200
+    assert resp_prod.get_json() == {"status": "ok", "database": "ok"}
+    assert resp_prod.headers.get("X-Deployment-Id") == "dep-prod-12345"
