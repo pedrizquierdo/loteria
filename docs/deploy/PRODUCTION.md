@@ -238,6 +238,19 @@ No se requiere ejecutar `railway run` manualmente desde equipos locales ni acced
   3. *(Recomendado para runners sin vinculación previa)*: definir la variable de entorno/repositorio `RAILWAY_PROJECT_ID` para selección explícita junto con `--service loteria --environment production`.
 - **Dependencias pendientes en CI (`ci.yml`):** el workflow `"CI - Pruebas unitarias"` debe ejecutar en `push` a `main`, instalar `requirements-dev.txt` y definir `APP_ENV=testing` junto con `TEST_DATABASE_URL` (separada de `DATABASE_URL`).
 
+
+**Bloqueo temporal de integracion:**
+
+- El job de CD exige la variable de repositorio
+  `CD_PRODUCTION_ENABLED` con valor `true`.
+- Si la variable no existe o contiene `false`,
+  el job de despliegue se omite.
+- Mantener el CD desactivado hasta integrar las pruebas
+  unitarias y la prueba de humo como condiciones obligatorias.
+- La variable no sustituye las verificaciones del CI,
+  SHA remoto, deployment ID ni healthcheck.
+- No activar antes de validar el CI completo.
+
 ### 10.4 Procedimiento de Rollback
 Nunca realizar `force-push` a `main` ni desplegar manualmente saltando CI:
 1. Abrir un **Issue** documentando el incidente, SHA afectado y evidencia de `/health` o logs.

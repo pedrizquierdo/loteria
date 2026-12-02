@@ -216,3 +216,22 @@ def test_timeout_en_polling_y_en_healthcheck():
             interval_s=0,
             sleep_fn=lambda _: None,
         )
+
+
+def test_cd_requires_explicit_production_enable():
+    workflow = (
+        _SCRIPT_PATH.parent.parent / "workflows" / "deploy.yml"
+    ).read_text(encoding="utf-8")
+
+    # Verify the complete job-level deployment condition.
+    condition = workflow.split("    if: >-\n", 1)[1]
+    condition = condition.split("\n    concurrency:", 1)[0]
+
+    assert " ".join(condition.split()) == (
+        "vars.CD_PRODUCTION_ENABLED == 'true' && "
+        "github.event.workflow_run.conclusion == 'success' && "
+        "github.event.workflow_run.event == 'push' && "
+        "github.event.workflow_run.head_branch == 'main' && "
+        "github.event.workflow_run.repository.full_name == github.repository && "
+        "github.event.workflow_run.head_repository.full_name == github.repository"
+    )

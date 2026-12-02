@@ -16,6 +16,7 @@ jobs:
   deploy:
     name: Desplegar en Railway (production)
     if: >-
+      vars.CD_PRODUCTION_ENABLED == 'true' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
