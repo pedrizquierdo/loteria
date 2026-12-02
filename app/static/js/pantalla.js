@@ -69,13 +69,16 @@
                 if (!datos || !Array.isArray(datos.players)) {
                     return;
                 }
-                var conocidos = {};
+                // Set (y no un objeto): con un objeto, nombres como "constructor" o
+                // "toString" ya existen como propiedad y se omitirían del lobby.
+                var conocidos = new Set();
                 Array.prototype.forEach.call(elLobby.children, function (li) {
-                    conocidos[li.textContent] = true;
+                    conocidos.add(li.textContent);
                 });
                 // Solo se agregan los nuevos, para que cada uno "entre" con su animación.
                 datos.players.forEach(function (nombre) {
-                    if (!conocidos[nombre]) {
+                    if (!conocidos.has(nombre)) {
+                        conocidos.add(nombre);
                         var li = document.createElement("li");
                         li.textContent = nombre;
                         elLobby.appendChild(li);
