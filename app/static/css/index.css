@@ -1,0 +1,44 @@
+:root {
+  --bg: #fdf8f1; --ink: #1f1b18; --muted: #5d534a; --border: #e8dccb;
+  --crimson: #a42d27; --teal: #0e7c6f; --gold: #e5a00d; --beige: #f1e6cc;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0; background: #1c1c1c; color: var(--ink); line-height: 1.5;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+.inicio { max-width: 920px; margin: 0 auto; background: var(--bg); min-height: 100vh; padding: 0 1rem 1rem; }
+.inicio-header { display: flex; justify-content: space-between; align-items: center; padding: .9rem 0; gap: .5rem; flex-wrap: wrap; }
+.brand { color: var(--crimson); font-weight: 800; text-decoration: none; }
+.inicio-nav, .inicio-nav a { color: var(--muted); font-size: .9rem; text-decoration: none; }
+.banderines { display: flex; gap: .5rem; padding: .5rem 0 1rem; }
+.banderines span { flex: 1; height: 38px; clip-path: polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%); }
+.c0 { background: #c6362b; } .c1 { background: #0e7c7b; } .c2 { background: #e5a00d; } .c3 { background: #2d4a8a; }
+.hero { text-align: center; margin-bottom: 1.2rem; }
+.hero h1 { margin: 0; color: var(--crimson); font-size: clamp(1.7rem, 5vw, 2.3rem); }
+.hero p { margin: .3rem 0 0; color: var(--muted); }
+.roles { display: grid; gap: 1rem; grid-template-columns: 1fr; }
+.atajos { display: grid; gap: 1rem; grid-template-columns: 1fr 1fr; margin-top: 1rem; }
+@media (min-width: 640px) { .roles { grid-template-columns: 1fr 1fr; } }
+.rol { background: #fff; border-radius: 16px; padding: 1.4rem; text-align: center; display: flex; flex-direction: column; gap: .6rem; }
+.rol h2 { margin: 0; font-size: 1.35rem; }
+.rol p { margin: 0; color: var(--muted); font-size: .9rem; }
+.rol-alumno h2, .rol-alumno .icono { color: var(--teal); }
+.rol-profesor h2, .rol-profesor .icono { color: var(--crimson); }
+.icono { font-size: 2rem; }
+.campo { width: 100%; min-height: 46px; padding: .6rem .85rem; border: 1px solid var(--border); border-radius: 10px;
+  background: #f3f3f1; font-size: 1rem; text-align: center; text-transform: uppercase; margin-bottom: .6rem; font-family: inherit; }
+.btn { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 46px; border: 0; border-radius: 10px;
+  color: #fff; font-size: 1rem; font-family: inherit; text-decoration: none; cursor: pointer; }
+.btn-teal { background: var(--teal); } .btn-rojo { background: var(--crimson); }
+.enlace { color: var(--crimson); font-size: .88rem; }
+.atajo { display: flex; flex-direction: column; align-items: center; gap: .3rem; padding: 1.2rem; background: var(--beige);
+  border-radius: 12px; color: #4a3a22; text-decoration: none; font-size: 1.1rem; }
+.atajo span { font-size: 1.4rem; }
+.como-jugar { margin-top: 1.5rem; background: #fff; border-radius: 16px; padding: 1.2rem 1.4rem; scroll-margin-top: 1rem; }
+.como-jugar h2 { margin: 0 0 .6rem; }
+.pasos { display: grid; gap: 1rem; }
+@media (min-width: 640px) { .pasos { grid-template-columns: 1fr 1fr; } }
+.pasos h3 { margin: 0 0 .3rem; color: var(--crimson); }
+.pasos ol { margin: 0; padding-left: 1.2rem; color: var(--muted); font-size: .92rem; }
+.inicio-footer { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border); text-align: center; color: var(--muted); }

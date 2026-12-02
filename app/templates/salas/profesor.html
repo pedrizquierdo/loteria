@@ -3,8 +3,11 @@
 {% block title %}Sala {{ sala.code }} · Profesor{% endblock %}
 
 {% block content %}
-<section class="room-layout" data-room-poll="{{ url_for('salas.estado_sala', code=sala.code) }}"
-  data-room-role="profesor">
+<section
+  class="room-layout"
+  data-room-poll="{{ url_for('salas.estado_sala', code=sala.code) }}"
+  data-room-role="profesor"
+>
   <article class="card code-hero-card">
     <div class="code-hero-top">
       <span class="eyebrow">Sala del profesor · {{ sala.host }}</span>
@@ -22,6 +25,10 @@
       <button type="button" class="btn btn-secondary" data-copy-text="{{ enlace_unirse }}">
         Copiar enlace de invitación
       </button>
+    </div>
+
+    <div class="copy-actions">
+      <a class="btn btn-ghost" href="{{ url_for('panel.control', code=sala.code) }}">Abrir panel de control</a>
     </div>
 
     <div class="invite-box">
@@ -61,21 +68,25 @@
         <span class="live-dot" title="Se actualiza automáticamente cada 2 segundos">En vivo</span>
       </div>
 
-      <p class="empty-state{% if sala.players %} is-hidden{% endif %}" data-players-empty>
+      <p
+        class="empty-state{% if sala.players %} is-hidden{% endif %}"
+        data-players-empty
+      >
         Aún no se ha unido ningún alumno. En cuanto ingresen el código desde su celular aparecerán aquí.
       </p>
 
-      <ul class="players-list{% if not sala.players %} is-hidden{% endif %}" data-players-list>
+      <ul
+        class="players-list{% if not sala.players %} is-hidden{% endif %}"
+        data-players-list
+      >
         {% for nombre in sala.players %}
-        <li class="player-chip">{{ nombre }}</li>
+          <li class="player-chip">{{ nombre }}</li>
         {% endfor %}
       </ul>
     </article>
   </div>
 
   <div class="room-footer-actions">
-    <a href="{{ url_for('pantalla.proyector', code=sala.code) }}" class="btn btn-secondary" target="_blank"
-      rel="noopener">Abrir pantalla grande (proyector)</a>
     <a href="{{ url_for('salas.crear') }}" class="btn btn-ghost">Crear otra sala</a>
     <a href="{{ url_for('salas.inicio') }}" class="text-link">Volver al inicio</a>
   </div>

@@ -4,8 +4,82 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lotería Mexicana en línea</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/index.css') }}">
 </head>
 <body>
-  <h1>Lotería Mexicana en línea</h1>
+  <div class="inicio">
+    <header class="inicio-header">
+      <a class="brand" href="{{ url_for('main.index') }}"><span aria-hidden="true">★</span> LOTERÍA MEXICANA</a>
+      <nav class="inicio-nav" aria-label="Cuenta">
+        <a href="{{ url_for('auth.login') }}">Iniciar sesión</a> ·
+        <a href="{{ url_for('auth.registro') }}">Registro</a>
+      </nav>
+    </header>
+
+    <div class="banderines" aria-hidden="true">
+      {% for i in range(15) %}<span class="c{{ i % 4 }}"></span>{% endfor %}
+    </div>
+
+    <main>
+      <section class="hero">
+        <h1>¡Juguemos Lotería!</h1>
+        <p>El juego tradicional mexicano, ahora en línea.</p>
+      </section>
+
+      <section class="roles" aria-label="Elegir rol">
+        <article class="rol rol-alumno">
+          <div class="icono" aria-hidden="true">📱</div>
+          <h2>Soy alumno</h2>
+          <p>Participa en una partida con tus compañeros.</p>
+          <form method="get" action="{{ url_for('salas.unirse') }}">
+            <input class="campo" name="code" type="text" placeholder="Código de sala"
+                   maxlength="12" autocomplete="off" autocapitalize="characters"
+                   spellcheck="false" required aria-label="Código de sala">
+            <button type="submit" class="btn btn-teal">Unirme a partida</button>
+          </form>
+        </article>
+
+        <article class="rol rol-profesor">
+          <div class="icono" aria-hidden="true">🧑‍🏫</div>
+          <h2>Soy profesor</h2>
+          <p>Organiza y dirige una partida de Lotería.</p>
+          <a class="btn btn-rojo" href="{{ url_for('salas.crear') }}">Crear partida</a>
+          <a class="enlace" href="{{ url_for('panel.acceso') }}">Recuperar partida</a>
+        </article>
+      </section>
+
+      <section class="atajos">
+        <a class="atajo" href="{{ url_for('ranking.vista_ranking') }}"><span aria-hidden="true">🏆</span>Ranking</a>
+        <a class="atajo" href="#como-jugar"><span aria-hidden="true">📖</span>Cómo jugar</a>
+      </section>
+
+      <section id="como-jugar" class="como-jugar">
+        <h2>Cómo jugar</h2>
+        <div class="pasos">
+          <div>
+            <h3>Profesor</h3>
+            <ol>
+              <li>Regístrate con rol <strong>profesor</strong> e inicia sesión.</li>
+              <li>Pulsa <em>Crear partida</em> y elige figura, modo y velocidad.</li>
+              <li>Comparte el código de 6 caracteres; los alumnos aparecen en vivo.</li>
+              <li>Abre el panel de control, inicia la partida y canta las cartas.</li>
+              <li>Cuando alguien cante ¡Lotería! se valida y se muestra al ganador.</li>
+            </ol>
+          </div>
+          <div>
+            <h3>Alumno</h3>
+            <ol>
+              <li>Escribe el código de sala y pulsa <em>Unirme a partida</em>.</li>
+              <li>Escribe tu nombre o apodo y recibe tu tablero 4×4.</li>
+              <li>Mira la carta actual y toca la carta en tu tablero para marcarla.</li>
+              <li>Al completar la figura, pulsa <em>¡Lotería!</em>.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="inicio-footer">Lotería Mexicana en línea · Proyecto académico DevOps</footer>
+  </div>
 </body>
 </html>
