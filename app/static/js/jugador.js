@@ -10,12 +10,13 @@
     var codigo = raiz.getAttribute("data-game-code");
     var urlEstado = raiz.getAttribute("data-state-url");
     var urlClaim = raiz.getAttribute("data-claim-url");
-    var urlLogin = raiz.getAttribute("data-login-url");
+    var urlUnirse = raiz.getAttribute("data-join-url");
     var baseImg = raiz.getAttribute("data-img-base");
     var tableroId = raiz.getAttribute("data-board-id");
     var jugador = raiz.getAttribute("data-player");
     var TOTAL = 54;
     var ENFRIAMIENTO_MS = 3000;
+    var TIEMPO_RECLAMO_MS = 8000; // si el servidor no responde, el botón no se queda trabado
 
     var DESCRIPCIONES = {
         fila: "Completa cualquiera de las 4 líneas horizontales",
@@ -58,16 +59,47 @@
 
     var estado = raiz.getAttribute("data-status");
     var figura = null;
-    var cantadas = {}; // id de carta >> true
-    var marcadas = {}; // id de carta >> true
+    var cantadas = {}; // id de carta -> true
+    var marcadas = {}; // id de carta -> true
     var ultimaCarta = null;
     var victoriaMostrada = false;
     var reclamando = false;
     var enfriando = false;
     var temporizadorAviso = null;
     var poller = null;
+    var esObsoleto = L.filtroDeEstados();
 
-    // marcas guardadas en el navegador
+    // fetch con tiempo límite: sin esto, una red caída deja el botón en
+    // "Revisando tu tablero…" para siempre.
+    function fetchConLimite(url, opciones, ms) {
+        var control = typeof AbortController === "function" ? new AbortController() : null;
+        var corte = control
+            ? window.setTimeout(function () {
+                control.abort();
+            }, ms)
+            : null;
+        if (control) {
+            opciones.signal = control.signal;
+        }
+        var limpiar = function () {
+            if (corte) {
+                window.clearTimeout(corte);
+            }
+        };
+        return fetch(url, opciones).then(
+            function (resp) {
+                limpiar();
+                return resp;
+            },
+            function (err) {
+                limpiar();
+                throw err;
+            }
+        );
+    }
+
+    /* ---------- Marcas guardadas en el navegador ---------- */
+
     var llave = "loteria:" + codigo + ":" + tableroId;
 
     function leerGuardadas() {
@@ -84,7 +116,7 @@
         try {
             window.localStorage.setItem(llave, JSON.stringify(Object.keys(marcadas).map(Number)));
         } catch (e) {
-            // modo privado o almacenamiento bloqueado: el juego sigue funcionando
+            // Modo privado o almacenamiento bloqueado: el juego sigue funcionando.
         }
     }
 
@@ -112,7 +144,7 @@
     });
     casillas.forEach(pintar);
 
-    // si pasa que una imagen no carga, la casilla muestra el nombre de la carta
+    // Si una imagen no carga, la casilla muestra el nombre de la carta.
     casillas.forEach(function (c) {
         var img = c.querySelector("img");
         if (img) {
@@ -122,7 +154,7 @@
         }
     });
 
-    // avisos
+    /* ---------- Avisos ---------- */
 
     function aviso(texto, enlace) {
         window.clearTimeout(temporizadorAviso);
@@ -149,7 +181,7 @@
         });
     }
 
-    // Marcar cartas
+    /* ---------- Marcar cartas ---------- */
 
     elTablero.addEventListener("click", function (ev) {
         var casilla = ev.target.closest ? ev.target.closest(".casilla") : null;
@@ -178,7 +210,7 @@
         }
     });
 
-    // pintar el estado que manda el servidor
+    /* ---------- Pintar el estado que manda el servidor ---------- */
 
     function actualizarBoton() {
         var puede = estado === "en_juego" && !reclamando && !enfriando;
@@ -235,6 +267,9 @@
     }
 
     function renderEstado(datos) {
+        if (esObsoleto(datos)) {
+            return; // respuesta vieja que llegó tarde: no desharía la victoria ya mostrada
+        }
         var previo = estado;
         estado = datos.status;
         figura = datos.figure;
@@ -262,7 +297,8 @@
         pintarCartaActual(datos);
         actualizarBoton();
 
-        // Ganador confirmado por el servidor y visto en vivo
+        // Ganador confirmado por el servidor y visto en vivo (no al abrir la
+        // página con la partida ya terminada).
         if (datos.winner && !victoriaMostrada && previo !== "terminada") {
             victoriaMostrada = true;
             var esMio = String(datos.winner.board_id) === String(tableroId);
@@ -276,7 +312,7 @@
         }
     }
 
-    // victoria
+    /* ---------- Victoria ---------- */
 
     function mostrarVictoria(opciones) {
         elVictoriaIcono.textContent = opciones.icono;
@@ -306,7 +342,7 @@
         }
     });
 
-    // boton loteria
+    /* ---------- Botón ¡Lotería! ---------- */
 
     function sacudirTablero() {
         if (L.reducirMovimiento()) {
@@ -326,9 +362,13 @@
         }, ENFRIAMIENTO_MS);
     }
 
-    // marcó cartas que aún no han salido?
+    // Después de un reclamo rechazado: ¿marcó cartas que aún no han salido?
     function explicarRechazo() {
-        return fetch(urlEstado, { headers: { Accept: "application/json" }, cache: "no-store" })
+        return fetchConLimite(
+            urlEstado,
+            { headers: { Accept: "application/json" }, cache: "no-store" },
+            TIEMPO_RECLAMO_MS
+        )
             .then(function (resp) {
                 return resp.ok ? resp.json() : null;
             })
@@ -367,12 +407,16 @@
         actualizarBoton();
 
         var rechazado = false;
-        fetch(urlClaim, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
-            credentials: "same-origin",
-            body: JSON.stringify({ marcadas: Object.keys(marcadas).map(Number) }),
-        })
+        fetchConLimite(
+            urlClaim,
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Accept: "application/json" },
+                credentials: "same-origin",
+                body: JSON.stringify({ marcadas: Object.keys(marcadas).map(Number) }),
+            },
+            TIEMPO_RECLAMO_MS
+        )
             .then(function (resp) {
                 return resp.json().then(
                     function (d) {
@@ -385,9 +429,9 @@
             })
             .then(function (res) {
                 if (res.status === 401) {
-                    aviso("Para cantar Lotería necesitas iniciar sesión.", {
-                        href: urlLogin,
-                        texto: "Iniciar sesión",
+                    aviso("Se perdió tu sesión en esta sala. Vuelve a entrar con tu nombre para cantar Lotería.", {
+                        href: urlUnirse,
+                        texto: "Volver a entrar",
                     });
                     return;
                 }
@@ -416,8 +460,17 @@
                 }
                 return explicarRechazo();
             })
-            .catch(function () {
-                aviso("Sin conexión con el servidor. Intenta de nuevo.");
+            .catch(function (err) {
+                if (err && err.name === "AbortError") {
+                    // El servidor pudo haber registrado la victoria aunque la respuesta
+                    // no llegó: se consulta el estado para no perderla.
+                    aviso("El servidor tardó demasiado en responder. Revisando si tu Lotería quedó registrada…");
+                    if (poller) {
+                        poller.ahora();
+                    }
+                } else {
+                    aviso("Sin conexión con el servidor. Intenta de nuevo.");
+                }
             })
             .then(function () {
                 reclamando = false;
@@ -431,7 +484,7 @@
 
     elBoton.addEventListener("click", cantarLoteria);
 
-    // Arranque
+    /* ---------- Arranque ---------- */
 
     actualizarBoton();
     poller = L.pollear({

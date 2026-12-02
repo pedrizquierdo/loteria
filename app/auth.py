@@ -169,6 +169,42 @@ def require_host(vista):
     return envoltura
 
 
+def usuario_o_invitado_actual():
+    """Usuario autenticado, o el invitado que entró a una sala solo con su nombre.
+
+    `/salas/unirse` deja en la sesión `username` y `role` (sin `user_id`) para
+    los alumnos sin cuenta. Esa identidad solo se acepta si corresponde a un
+    usuario de acceso rápido (sin contraseña real): una cuenta registrada con
+    contraseña siempre necesita sesión autenticada.
+    """
+    usuario = usuario_actual()
+    if usuario is not None:
+        return usuario
+    nombre = session.get("username")
+    if session.get("role") != "jugador" or not isinstance(nombre, str) or not nombre:
+        return None
+    invitado = (
+        db.session.query(User).filter_by(username=nombre, role="jugador").one_or_none()
+    )
+    if invitado is None or not invitado.password_hash.startswith("!"):
+        return None
+    return invitado
+
+
+def require_player_o_invitado(vista):
+    """Rutas del jugador que también puede usar un invitado de sala (sin cuenta)."""
+
+    @wraps(vista)
+    def envoltura(*args, **kwargs):
+        usuario = usuario_o_invitado_actual()
+        if usuario is None:
+            raise ApiError(401, "Debes iniciar sesión o entrar a la sala para continuar.")
+        g.user = usuario
+        return vista(*args, **kwargs)
+
+    return envoltura
+
+
 def require_player(vista):
     """Rutas del jugador. Exige sesión autenticada."""
 
