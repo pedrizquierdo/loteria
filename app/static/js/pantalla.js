@@ -1,4 +1,4 @@
-/* Pantalla grande del profesor pensada para el proyector
+/* Pantalla grande del profesor
  *
  * Solo lee: GET /api/games/<code>/state cada ~1.5 s. La carta nueva entra con
  * animación y la celebración de victoria arranca únicamente cuando el

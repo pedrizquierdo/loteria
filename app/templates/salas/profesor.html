@@ -27,8 +27,9 @@
       </button>
     </div>
 
-    <div class="copy-actions">
-      <a class="btn btn-ghost" href="{{ url_for('panel.control', code=sala.code) }}">Abrir panel de control</a>
+        <div class="copy-actions">
+      <a class="btn btn-primary" href="{{ url_for('panel.control', code=sala.code) }}">Ir al panel de control (iniciar partida)</a>
+      <a class="btn btn-secondary" href="{{ url_for('pantalla.proyector', code=sala.code) }}" target="_blank" rel="noopener">Abrir pantalla grande (proyector)</a>
     </div>
 
     <div class="invite-box">
