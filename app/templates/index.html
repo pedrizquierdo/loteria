@@ -1,104 +1,11 @@
 <!doctype html>
 <html lang="es">
-
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lotería Mexicana en línea</title>
-  <meta name="description"
-    content="El juego tradicional mexicano, ahora en línea: el profesor crea la partida y los alumnos juegan desde el celular.">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/salas.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/inicio.css') }}">
 </head>
-
-<body class="inicio">
-  <div class="inicio-envoltura">
-    <header class="inicio-top">
-      <a class="inicio-marca" href="{{ url_for('main.index') }}">
-        <span aria-hidden="true">★</span> Lotería Mexicana
-      </a>
-      <nav class="inicio-cuenta" aria-label="Cuenta">
-        <a href="{{ url_for('auth.login') }}">Iniciar sesión</a>
-        <span aria-hidden="true">·</span>
-        <a href="{{ url_for('auth.registro') }}">Registro</a>
-      </nav>
-    </header>
-
-    <div class="banderines" aria-hidden="true"></div>
-
-    <main>
-      <section class="inicio-hero">
-        <h1>¡Juguemos Lotería!</h1>
-        <p>El juego tradicional mexicano, ahora en línea.</p>
-      </section>
-
-      <section class="inicio-roles" aria-label="Elegir cómo jugar">
-        <article class="rol rol-alumno">
-          <svg class="rol-icono" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="7" y="2.5" width="10" height="19" rx="2.2" />
-            <circle cx="12" cy="18" r="0.6" fill="currentColor" />
-          </svg>
-          <h2>Soy alumno</h2>
-          <p>Participa en una partida con tus compañeros.</p>
-          <form class="rol-form" method="get" action="{{ url_for('salas.unirse') }}">
-            <label class="solo-lector" for="inicio-codigo">Código de sala</label>
-            <input id="inicio-codigo" name="code" type="text" class="rol-codigo" placeholder="Código de sala"
-              maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
-            <button type="submit" class="boton boton-verde">Unirme a partida</button>
-          </form>
-        </article>
-
-        <article class="rol rol-profe">
-          <svg class="rol-icono" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 3.5h18" />
-            <rect x="4.5" y="3.5" width="15" height="10.5" rx="0.8" />
-            <path d="M12 14v3.5M12 17.5l-3.5 4M12 17.5l3.5 4" />
-          </svg>
-          <h2>Soy profesor</h2>
-          <p>Organiza y dirige una partida de Lotería.</p>
-          <div class="rol-form">
-            <a class="boton boton-rojo" href="{{ url_for('salas.crear') }}">Crear partida</a>
-            <a class="rol-enlace" href="{{ url_for('panel.acceso') }}">Recuperar partida</a>
-          </div>
-        </article>
-      </section>
-
-      <section class="inicio-atajos" aria-label="Más opciones">
-        <a class="atajo" href="{{ url_for('ranking.vista_ranking') }}">
-          <svg class="atajo-icono" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4.5a3 3 0 0 0 3.2 3.8M16 6h3.5a3 3 0 0 1-3.2 3.8M12 13v4M8.5 20.5h7M10 17h4" />
-          </svg>
-          Ranking
-        </a>
-        <a class="atajo" href="#como-jugar">
-          <svg class="atajo-icono" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M12 6.5C10.3 5 7.5 4.5 3.5 5v13c4-.5 6.8 0 8.5 1.5 1.7-1.5 4.5-2 8.5-1.5V5c-4-.5-6.8 0-8.5 1.5zM12 6.5v13" />
-          </svg>
-          Cómo jugar
-        </a>
-      </section>
-
-      <section class="como-jugar" id="como-jugar" aria-labelledby="como-jugar-titulo">
-        <h2 id="como-jugar-titulo">Cómo jugar</h2>
-        <ol>
-          <li><strong>El profesor crea la partida</strong> y elige la figura ganadora (fila, columna, diagonal, cuatro
-            esquinas o tablero lleno). Aparece un código de sala.</li>
-          <li><strong>Los alumnos se unen desde el celular</strong> con ese código y su nombre. Cada uno recibe un
-            tablero único de 16 cartas.</li>
-          <li><strong>El profesor proyecta la pantalla grande</strong> y canta las cartas, a mano o en automático. Los
-            alumnos tocan sus cartas para ponerles el frijol.</li>
-          <li><strong>Al completar la figura, ¡Lotería!</strong> Se toca el botón y el servidor revisa el tablero: solo
-            gana quien de verdad la completó.</li>
-        </ol>
-      </section>
-    </main>
-
-    <footer class="inicio-pie">
-      Lotería Mexicana · Proyecto académico DevOps
-    </footer>
-  </div>
+<body>
+  <h1>Lotería Mexicana en línea</h1>
 </body>
-
 </html>

@@ -1,13 +1,3 @@
-/* Tablero del alumno en el celular (SCRUM-19).
- *
- * - Marcar / desmarcar cartas con el dedo (las marcas se guardan en el
- *   navegador para sobrevivir a una recarga).
- * - Consulta GET /api/games/<code>/state cada ~1.5 s: carta actual, estado de
- *   la partida y ganador.
- * - Botón "¡Lotería!": POST /api/games/<code>/claim. La victoria SOLO se
- *   celebra cuando el servidor responde valid: true, o cuando /state trae
- *   un ganador confirmado.
- */
 (function () {
     "use strict";
 
