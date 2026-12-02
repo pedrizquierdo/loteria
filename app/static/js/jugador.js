@@ -1,4 +1,4 @@
-/* Tablero del alumno en el celular
+/* Tablero del alumno en el celular (SCRUM-19).
  *
  * - Marcar / desmarcar cartas con el dedo (las marcas se guardan en el
  *   navegador para sobrevivir a una recarga).

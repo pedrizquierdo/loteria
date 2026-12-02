@@ -17,7 +17,7 @@ from sqlalchemy.orm import joinedload
 from app.auth import _SIN_PASSWORD
 from app.db import db
 from app.errors import ApiError
-from app.game import DIFICULTADES, generar_tablero
+from app.game import DIFICULTADES, generar_tablero, validar_victoria
 from app.game.constantes import CARTAS
 from app.models import (
     DIFICULTADES_VALIDAS,
@@ -28,7 +28,9 @@ from app.models import (
     CalledCard,
     Game,
     User,
+    Winner,
 )
+from app.routes.game import _sincronizar_auto
 
 # Sin 0/O ni 1/I/L para que el profesor pueda dictarlo y los alumnos teclearlo
 # fácilmente desde el celular.
@@ -344,3 +346,6 @@ def resumen_sala(partida):
         "called_count": cantadas,
         "remaining": TOTAL_CARTAS - cantadas,
     }
+
+## nuevo
+##
