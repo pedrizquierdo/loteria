@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prueba de humo del frontend contra una app ya levantada
+"""Prueba de humo del frontend contra una app ya levantada (SCRUM-21).
 
 Uso:  python3 scripts/smoke_frontend.py [URL_BASE]     (por defecto http://127.0.0.1:5000)
 
@@ -7,13 +7,15 @@ Requiere la base con las tablas y las 54 cartas (`flask init-db` y
 `flask seed-cards`). Solo usa la biblioteca estándar, así que corre en las
 GitHub Actions sin instalar nada.
 
-Recorre lo que ve un salón de clase y sale con código 1 al primer fallo:
+Recorre el flujo web de un salón de clase y sale con código 1 al primer fallo:
   1. los estáticos del frontend (CSS, JS y las 54 imágenes) se sirven bien;
-  2. un profesor crea la partida y un alumno se une y recibe su tablero;
-  3. la página del tablero trae las 16 casillas, el botón ¡Lotería! y sus scripts;
+  2. el profesor (con cuenta) crea la sala por el formulario web;
+  3. un alumno con cuenta y un INVITADO (solo con su nombre, por /salas/unirse)
+     reciben su tablero; la página trae las 16 casillas, el botón ¡Lotería! y sus scripts;
   4. la pantalla del profe carga y /state se puede leer sin sesión;
-  5. una carta cantada tiene imagen; un "¡Lotería!" falso es rechazado;
-  6. con todo el mazo cantado, el "¡Lotería!" verdadero gana y /state lo confirma.
+  5. una carta cantada tiene imagen; los "¡Lotería!" falsos se rechazan;
+  6. sin sesión el reclamo da 401, y con todo el mazo cantado el INVITADO gana
+     con la fila y /state lo confirma (lo que dispara la animación).
 """
 
 import http.cookiejar
@@ -21,11 +23,13 @@ import json
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
 CLAVE = "clave-de-humo-123"
 TOTAL_CARTAS = 54
+TIEMPO_LIMITE = 15  # segundos por petición: una app colgada no cuelga el pipeline
 
 
 class Fallo(Exception):
@@ -42,24 +46,33 @@ class Cliente:
 
     def __init__(self, base):
         self.base = base.rstrip("/")
+        self.ultima_url = ""
         self.opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
         )
 
-    def pedir(self, metodo, ruta, cuerpo=None):
-        """Devuelve (status, cabeceras, bytes); no lanza por 4xx/5xx."""
+    def pedir(self, metodo, ruta, cuerpo=None, formulario=None):
+        """Devuelve (status, cabeceras, bytes); no lanza por 4xx/5xx.
+
+        Sigue las redirecciones como un navegador y deja la URL final en
+        `ultima_url`. `formulario` envía un form web (application/x-www-form-urlencoded).
+        """
         datos = None
         cabeceras = {"Accept": "application/json, text/html"}
         if cuerpo is not None:
             datos = json.dumps(cuerpo).encode("utf-8")
             cabeceras["Content-Type"] = "application/json"
+        elif formulario is not None:
+            datos = urllib.parse.urlencode(formulario).encode("utf-8")
+            cabeceras["Content-Type"] = "application/x-www-form-urlencoded"
         peticion = urllib.request.Request(
             self.base + ruta, data=datos, method=metodo, headers=cabeceras
         )
         try:
-            resp = self.opener.open(peticion, timeout=15)
+            resp = self.opener.open(peticion, timeout=TIEMPO_LIMITE)
         except urllib.error.HTTPError as err:
             resp = err
+        self.ultima_url = resp.geturl()
         return resp.code, resp.headers, resp.read()
 
     def json(self, metodo, ruta, cuerpo=None):
@@ -69,13 +82,18 @@ class Cliente:
         except ValueError:
             raise Fallo(f"{metodo} {ruta} no devolvió JSON (status {status})")
 
-    def html(self, ruta):
-        status, _, crudo = self.pedir("GET", ruta)
+    def html(self, ruta, metodo="GET", formulario=None):
+        status, _, crudo = self.pedir(metodo, ruta, formulario=formulario)
         return status, crudo.decode("utf-8", errors="replace")
 
 
 def paso(texto):
     print(f"  ✔ {texto}", flush=True)
+
+
+def ids_de_tablero(html):
+    """Ids de las cartas de la página del alumno, en el orden en que se ven."""
+    return [int(n) for n in re.findall(r'data-card-id="(\d+)"', html)]
 
 
 def probar_estaticos(anonimo):
@@ -109,9 +127,21 @@ def registrar(cliente, nombre, rol):
     comprobar(status == 201, f"registro de {nombre} falló: {status} {datos}")
 
 
+def comprobar_pagina_tablero(anonimo, html, etiqueta):
+    comprobar(len(ids_de_tablero(html)) == 16, f"{etiqueta}: la página no muestra 16 cartas")
+    for marca in ("data-loteria", "data-claim-url", "js/jugador.js", "js/comun.js", "css/tablero.css"):
+        comprobar(marca in html, f"{etiqueta}: la página del tablero no incluye {marca!r}")
+    for ruta in set(re.findall(r'src="(/static/images/cartas/\d+\.webp)"', html)):
+        status, _, _ = anonimo.pedir("GET", ruta)
+        comprobar(status == 200, f"{etiqueta}: imagen {ruta} respondió {status}")
+
+
 def main(base):
     sufijo = uuid.uuid4().hex[:8]
-    anonimo, profe, alumno = Cliente(base), Cliente(base), Cliente(base)
+    anonimo, profe, alumno, invitado = (Cliente(base) for _ in range(4))
+    nombre_profe = f"profe_{sufijo}"
+    nombre_alumno = f"alumno_{sufijo}"
+    nombre_invitado = f"Invitado {sufijo}"
 
     status, datos = anonimo.json("GET", "/health")
     comprobar(status == 200 and datos.get("database") == "ok", f"/health: {status} {datos}")
@@ -119,36 +149,40 @@ def main(base):
 
     probar_estaticos(anonimo)
 
-    nombre_alumno = f"alumno_{sufijo}"
-    registrar(profe, f"profe_{sufijo}", "profesor")
+    # --- El profesor crea la sala por el formulario web ---
+    registrar(profe, nombre_profe, "profesor")
+    status, html = profe.html(
+        "/salas/crear",
+        metodo="POST",
+        formulario={"username": nombre_profe, "figure": "fila", "mode": "manual"},
+    )
+    coincidencia = re.fullmatch(r".*/salas/([A-Z0-9]+)", profe.ultima_url)
+    comprobar(status == 200 and coincidencia, f"crear sala por web: {status} {profe.ultima_url}")
+    codigo = coincidencia.group(1)
+    comprobar(f"/pantalla/{codigo}" in html, "la sala del profe no enlaza a la pantalla grande")
+    paso(f"el profesor creó la sala {codigo} por el formulario web")
+
+    # --- Un alumno con cuenta y un invitado reciben su tablero ---
     registrar(alumno, nombre_alumno, "jugador")
-
-    status, juego = profe.json("POST", "/api/games", {"figure": "fila", "mode": "manual"})
-    comprobar(status == 201, f"crear partida: {status} {juego}")
-    codigo = juego["code"]
-
     status, tablero = alumno.json("POST", f"/api/games/{codigo}/join")
-    comprobar(status == 201, f"unirse: {status} {tablero}")
-    cartas = sorted(tablero["cards"], key=lambda c: c["position"])
-    comprobar(
-        [c["position"] for c in cartas] == list(range(16)), "el tablero no trae 16 posiciones"
-    )
-    paso(f"partida {codigo}: el alumno recibió su tablero de 16 cartas")
+    comprobar(status == 201, f"unirse con cuenta: {status} {tablero}")
 
-    # --- Tablero en el celular ---
-    status, html = alumno.html(f"/salas/{codigo}/jugador")
-    comprobar(status == 200, f"/salas/{codigo}/jugador respondió {status}")
-    ids_html = re.findall(r'data-card-id="(\d+)"', html)
-    comprobar(
-        sorted(map(int, ids_html)) == sorted(c["id"] for c in cartas),
-        "la página del tablero no muestra las 16 cartas del alumno",
+    status, html_invitado = invitado.html(
+        "/salas/unirse", metodo="POST", formulario={"code": codigo, "username": nombre_invitado}
     )
-    for marca in ("data-loteria", "data-claim-url", "js/jugador.js", "js/comun.js", "css/tablero.css"):
-        comprobar(marca in html, f"la página del tablero no incluye {marca!r}")
-    for ruta in set(re.findall(r'src="(/static/images/cartas/\d+\.webp)"', html)):
-        status, _, _ = anonimo.pedir("GET", ruta)
-        comprobar(status == 200, f"imagen del tablero {ruta} respondió {status}")
-    paso("la página del tablero trae 16 casillas con imagen, el botón ¡Lotería! y sus scripts")
+    comprobar(
+        status == 200 and invitado.ultima_url.endswith(f"/salas/{codigo}/jugador"),
+        f"el invitado no llegó a su tablero: {status} {invitado.ultima_url}",
+    )
+    comprobar_pagina_tablero(anonimo, html_invitado, "invitado")
+    ids_invitado = ids_de_tablero(html_invitado)
+    id_tablero_invitado = re.search(r'data-board-id="(\d+)"', html_invitado)
+    comprobar(id_tablero_invitado is not None, "la página del invitado no trae data-board-id")
+
+    status, html_alumno = alumno.html(f"/salas/{codigo}/jugador")
+    comprobar(status == 200, f"/salas/{codigo}/jugador (con cuenta) respondió {status}")
+    comprobar_pagina_tablero(anonimo, html_alumno, "alumno con cuenta")
+    paso("alumno con cuenta e invitado: 16 casillas con imagen, botón ¡Lotería! y scripts")
 
     # --- Pantalla grande del profe ---
     status, html = anonimo.html(f"/pantalla/{codigo}")
@@ -159,12 +193,17 @@ def main(base):
     comprobar(status == 404, f"/pantalla con un código inexistente debía dar 404, dio {status}")
     status, estado = anonimo.json("GET", f"/api/games/{codigo}/state")
     comprobar(
-        status == 200 and estado["status"] == "espera" and estado["players"] == 1,
+        status == 200 and estado["status"] == "espera" and estado["players"] == 2,
         f"/state sin sesión: {status} {estado}",
     )
-    paso("la pantalla del profe carga y /state se lee sin sesión")
+    status, sala = anonimo.json("GET", f"/salas/{codigo}/estado")
+    comprobar(
+        status == 200 and {nombre_alumno, nombre_invitado} <= set(sala["players"]),
+        f"la sala de espera no lista a los dos alumnos: {sala}",
+    )
+    paso("la pantalla del profe carga, /state se lee sin sesión y lista a los 2 alumnos")
 
-    # --- Juego: carta cantada y reclamo falso ---
+    # --- Juego: carta cantada y reclamos falsos ---
     status, datos = profe.json("POST", f"/api/games/{codigo}/start")
     comprobar(status == 200 and datos["status"] == "en_juego", f"iniciar: {status} {datos}")
 
@@ -176,38 +215,44 @@ def main(base):
     status, _, _ = anonimo.pedir("GET", f"/static/images/cartas/{actual['id']}.webp")
     comprobar(status == 200, "la carta cantada no tiene imagen para la pantalla grande")
 
-    status, datos = alumno.json("POST", f"/api/games/{codigo}/claim", {"marcadas": []})
-    comprobar(
-        status == 200 and datos.get("valid") is False,
-        f"un ¡Lotería! sin figura debía rechazarse: {status} {datos}",
-    )
+    status, datos = anonimo.json("POST", f"/api/games/{codigo}/claim", {"marcadas": []})
+    comprobar(status == 401, f"sin sesión el reclamo debía dar 401, dio {status} {datos}")
+    for cliente, etiqueta in ((alumno, "con cuenta"), (invitado, "invitado")):
+        status, datos = cliente.json("POST", f"/api/games/{codigo}/claim", {"marcadas": []})
+        comprobar(
+            status == 200 and datos.get("valid") is False,
+            f"un ¡Lotería! falso ({etiqueta}) debía rechazarse: {status} {datos}",
+        )
     status, estado = anonimo.json("GET", f"/api/games/{codigo}/state")
-    comprobar(estado["winner"] is None and estado["status"] == "en_juego", "el reclamo falso terminó la partida")
-    paso("el ¡Lotería! falso se rechaza y la partida sigue")
+    comprobar(
+        estado["winner"] is None and estado["status"] == "en_juego",
+        "un reclamo falso terminó la partida",
+    )
+    paso("sin sesión da 401; los ¡Lotería! falsos (cuenta e invitado) se rechazan y la partida sigue")
 
-    # --- Victoria real ---
+    # --- Victoria real del invitado ---
     for _ in range(TOTAL_CARTAS - 1):
         status, datos = profe.json("POST", f"/api/games/{codigo}/next-card")
         comprobar(status == 200, f"next-card: {status} {datos}")
-    primera_fila = [c["id"] for c in cartas[:4]]
-    status, datos = alumno.json("POST", f"/api/games/{codigo}/claim", {"marcadas": primera_fila})
+    primera_fila = ids_invitado[:4]
+    status, datos = invitado.json("POST", f"/api/games/{codigo}/claim", {"marcadas": primera_fila})
     comprobar(
         status == 200 and datos.get("valid") is True,
-        f"la primera fila con todo el mazo cantado debía ganar: {status} {datos}",
+        f"la primera fila del invitado con todo el mazo cantado debía ganar: {status} {datos}",
     )
     status, estado = anonimo.json("GET", f"/api/games/{codigo}/state")
     ganador = estado["winner"]
     comprobar(
         estado["status"] == "terminada"
         and ganador
-        and ganador["username"] == nombre_alumno
-        and ganador["board_id"] == tablero["board_id"]
+        and ganador["username"] == nombre_invitado
+        and str(ganador["board_id"]) == id_tablero_invitado.group(1)
         and ganador["figure"] == "fila",
-        f"/state no confirma al ganador: {estado}",
+        f"/state no confirma al ganador invitado: {estado}",
     )
-    status, datos = alumno.json("POST", f"/api/games/{codigo}/claim", {"marcadas": primera_fila})
-    comprobar(status == 409, f"un segundo reclamo debía dar 409, dio {status}")
-    paso("el ¡Lotería! verdadero gana y /state trae el ganador que dispara la animación")
+    status, datos = alumno.json("POST", f"/api/games/{codigo}/claim", {"marcadas": []})
+    comprobar(status == 409, f"un reclamo con la partida terminada debía dar 409, dio {status}")
+    paso("el invitado gana con ¡Lotería! y /state trae el ganador que dispara la animación")
 
     print("\nPrueba de humo del frontend: OK")
 
