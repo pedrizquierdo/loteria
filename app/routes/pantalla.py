@@ -31,4 +31,5 @@ def proyector(code):
         "pantalla/proyector.html",
         code=partida.code,
         join_path=url_for("salas.unirse"),
+        panel_url=url_for("panel.control", code=partida.code),
     )
