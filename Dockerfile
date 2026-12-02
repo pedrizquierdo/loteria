@@ -10,22 +10,29 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 
-FROM base AS dev
-
-COPY requirements-dev.txt .
-RUN pip install --no-cache-dir -r requirements-dev.txt
+# SCRUM-21: copia el código y falla el build si el frontend no entró completo
+# (las 54 cartas, el JS/CSS del tablero y de la pantalla del profe, y la
+# plantilla del proyector). Un .dockerignore mal puesto se detecta aquí, al
+# construir, y no en el salón de clase. Lo usan dev y prod.
+FROM base AS verificado
 
 COPY . .
 
-# El build falla si el frontend no entró completo a la imagen (las 54 cartas,
-# el JS y el CSS del tablero y de la pantalla del profe). Así un .dockerignore
-# mal puesto se detecta al construir y no en el salón de clase.
 RUN for n in $(seq 1 54); do \
     test -s "app/static/images/cartas/$n.webp" || { echo "Falta la imagen de la carta $n"; exit 1; }; \
     done \
     && for f in js/comun.js js/jugador.js js/pantalla.js css/tablero.css css/pantalla.css css/inicio.css; do \
     test -s "app/static/$f" || { echo "Falta app/static/$f"; exit 1; }; \
-    done
+    done \
+    && test -s app/templates/pantalla/proyector.html || { echo "Falta la plantilla del proyector"; exit 1; }
+
+
+FROM base AS dev
+
+COPY requirements-dev.txt .
+RUN pip install --no-cache-dir -r requirements-dev.txt
+
+COPY --from=verificado /app /app
 
 RUN useradd --create-home --uid 1000 appuser && chown -R appuser:appuser /app
 USER appuser
@@ -42,17 +49,7 @@ ENV APP_ENV=production \
     GUNICORN_WORKERS=2 \
     GUNICORN_THREADS=4
 
-COPY . .
-
-# El build falla si el frontend no entró completo a la imagen (las 54 cartas,
-# el JS y el CSS del tablero y de la pantalla del profe). Así un .dockerignore
-# mal puesto se detecta al construir y no en el salón de clase.
-RUN for n in $(seq 1 54); do \
-    test -s "app/static/images/cartas/$n.webp" || { echo "Falta la imagen de la carta $n"; exit 1; }; \
-    done \
-    && for f in js/comun.js js/jugador.js js/pantalla.js css/tablero.css css/pantalla.css css/inicio.css; do \
-    test -s "app/static/$f" || { echo "Falta app/static/$f"; exit 1; }; \
-    done
+COPY --from=verificado /app /app
 
 RUN useradd --create-home --uid 1000 appuser && chown -R appuser:appuser /app
 USER appuser

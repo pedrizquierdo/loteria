@@ -1,13 +1,26 @@
 from flask import Flask
 
+import mimetypes
 from app.db import db
-from config import Config
+from config import DevelopmentConfig, ProductionConfig, TestingConfig, get_config
 
 
-def create_app(config_class=Config):
+def create_app(config_class=None):
     """Application factory."""
+    if config_class is None:
+        config_class = get_config()
+
     app = Flask(__name__)
     app.config.from_object(config_class)
+
+    if getattr(config_class, "IS_PRODUCTION", False) or (
+        isinstance(config_class, type) and issubclass(config_class, ProductionConfig)
+    ):
+        ProductionConfig.load_from_env(app)
+    elif config_class is DevelopmentConfig:
+        DevelopmentConfig.load_from_env(app)
+    elif config_class is TestingConfig:
+        TestingConfig.load_from_env(app)
 
     db.init_app(app)
 
@@ -34,5 +47,7 @@ def create_app(config_class=Config):
     app.register_blueprint(panel_bp)
     app.register_blueprint(pantalla_bp)
     app.register_blueprint(ranking_bp)
+
+    mimetypes.add_type("image/webp", ".webp")
 
     return app
