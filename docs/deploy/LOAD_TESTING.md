@@ -40,6 +40,8 @@ PostgreSQL 16 independiente (base desechable, volumen aislado)
 
 ## 3. Instrucciones de reproducción
 
+> **Dependencia del simulador:** `tools/loadtest/simulator.py` requiere `httpx` en el entorno Python desde donde se ejecuta la carga (por ejemplo `pip install httpx`). Esta dependencia **no** forma parte de `requirements.txt` ni de `requirements-dev.txt` de la aplicación.
+
 1. Generar certificado TLS local (CA + certificado para `localhost` / `127.0.0.1`) en un directorio fuera del repositorio.
 2. Definir variables de entorno en un archivo `.env.bench` fuera del repositorio (`BENCH_DB_USER`, `BENCH_DB_PASSWORD`, `BENCH_DB_NAME`, `BENCH_SECRET_KEY`, `BENCH_HTTPS_PORT`, `BENCH_CERTS_DIR`).
 3. Levantar el entorno aislado e inicializar tablas y cartas:
@@ -92,7 +94,7 @@ PostgreSQL 16 independiente (base desechable, volumen aislado)
 - **Escenario objetivo (1 profesor + 30 estudiantes, 10+ min):**
   - **Memoria RAM de aplicación:** pico medido de `131.50 MiB` (sin límite) y `271.10 MiB` (con límite de `512 MiB`). **512 MiB de RAM** ofrece ~47% de margen operativo para `app`.
   - **Memoria RAM de PostgreSQL:** pico medido de `64.61 MiB` y máximo de **9 conexiones** activas.
-  - **CPU:** durante el juego sostenido (`GET /state`, `next-card`, `join`, `claim`), `1 vCPU` mantiene `P95 = 194.28 ms` y CPU media de `9.44%`. Sin embargo, si los 30 estudiantes se registran con contraseña al mismo segundo (`scrypt`), `1 vCPU` eleva `P99` a `1107.46 ms`; con **2 vCPU** (o registro escalonado / acceso rápido sin contraseña), `P99` se mantiene en `218.11 ms`.
+  - **CPU:** durante el juego sostenido (`GET /state`, `next-card`, `join`, `claim`), `1 vCPU` mantiene `P95 = 194.28 ms` y CPU media de `9.44%`. Sin embargo, si los 30 estudiantes se registran con contraseña al mismo segundo (`scrypt`), `1 vCPU` eleva `P99` a `1107.46 ms`. Se **recomienda** contar con `2 vCPU` (o escalonar registros / usar acceso rápido sin contraseña); nota: el perfil de `2 vCPU` es una recomendación inferida a partir del perfil sin límite (`P99 = 218.11 ms`) y no una configuración limitada específicamente validada en un contenedor aislado a `2 vCPU`.
 - **Configuración de Gunicorn:** no se requiere modificar `2 workers × 4 threads` (`gthread`) para 30 estudiantes.
 
 ---

@@ -1,26 +1,34 @@
-# Guía de Despliegue a Producción (Independiente del Proveedor)
+# Guía de Despliegue a Producción (Railway Free + Neon Free)
 
-Este documento describe la arquitectura, configuración, construcción, validación y operación de **Lotería Mexicana** en producción mediante contenedor OCI/Docker estándar, sin acoplamiento a un proveedor cloud específico.
+Este documento describe la arquitectura oficial autorizada, configuración, CI/CD, pre-deploy, operación y rollback de **Lotería Mexicana** en producción.
 
 ---
 
-## 1. Arquitectura de producción
+## 1. Arquitectura de producción autorizada
 
 ```text
 Cliente (HTTPS)
    │
    ▼
-Proxy Inverso / Load Balancer (terminación TLS, pendiente de proveedor)
+Railway Edge Proxy (terminación TLS, https://loteria-production-21fd2f4c.up.railway.app)
    │  HTTP interno
    ▼
-Contenedor App (Dockerfile target: prod, usuario appuser uid 1000)
+Contenedor App en Railway Free (Dockerfile target: prod, usuario appuser uid 1000)
    ├── Gunicorn (PID 1, gthread, 2 workers × 4 threads por defecto)
    ├── Flask Application Factory (app.create_app -> ProductionConfig)
-   └── Logs a stdout / stderr
+   └── Healthcheck: GET /health
    │
-   ▼  PostgreSQL + TLS (sslmode=verify-full)
-PostgreSQL 16 (base administrada o dedicada)
+   ▼  PostgreSQL 16 + TLS (sslmode=verify-full)
+Neon Free (PostgreSQL 16 administrado)
 ```
+
+### Justificación técnica y económica
+- **Decisión de proveedores:** el profesor confirmó que AWS y Azure eran opciones sugeridas, no obligatorias, y autorizó **Railway Free** y **Neon Free** para aprovechar sus recursos gratuitos, reducir el consumo de créditos y evitar gastos.
+- **Objetivo económico:** costo cero como objetivo operativo, no como garantía ilimitada ante crecimiento de uso o agotamiento de cuotas.
+- **Separación de responsabilidades y persistencia independiente:** PostgreSQL administrado (**Neon**) en producción y PostgreSQL en **Docker** para desarrollo y pruebas locales, aislando datos reales de pruebas destructivas.
+- **Estado comprobado vs. pendiente:** el despliegue inicial, las 7 tablas, las 54 cartas, el `/health` público y la desactivación del autodeploy directo de Railway ya fueron comprobados; el pipeline **CD y el rollback todavía no han sido demostrados en ejecución real**.
+- **Respaldo por benchmark (`DEPLOY-03`):** en carga sostenida con 1 profesor y 30 estudiantes, la aplicación consumió como máximo `131.50 MiB` sin límite (`271.10 MiB` con límite de `512 MiB`) y `9` conexiones PostgreSQL.
+- **Seguridad:** Railway provee terminación HTTPS automática (`SESSION_COOKIE_SECURE = True`), mientras que Neon soporta `sslmode=verify-full`, `channel_binding=require` y `sslrootcert=/etc/ssl/certs/ca-certificates.crt`.
 
 - **Imagen multi-etapa (`Dockerfile`)**:
   - `base`: Python 3.12 slim + dependencias de producción (`requirements.txt`, incluye `gunicorn==27.0.1`).
@@ -192,24 +200,64 @@ Durante la revisión de despliegue se identificaron riesgos funcionales existent
 
 ---
 
-## 10. Compatibilidad con futuros proveedores cloud
+## 10. Despliegue en Railway + Neon, CI/CD y Rollback
 
-La imagen cumple con los principios 12-factor y es desplegable sin cambios de código en:
-- Contenedores administrados (Cloud Run, Fly.io, Render, Railway, ECS/Fargate, Azure Container Apps).
-- Orquestadores Kubernetes / Docker Swarm.
-- VPS con Docker + proxy inverso (Caddy, Nginx, Traefik) con terminación TLS.
+### 10.1 Configuración real del servicio en Railway (sin credenciales)
+- **Servicio y entorno:** proyecto en Railway con servicio `loteria` en entorno `production`, construido desde `Dockerfile` (etapa `prod`) y dominio público `https://loteria-production-21fd2f4c.up.railway.app`.
+- **Variables de entorno en Railway (`loteria` / `production`):**
+  - `APP_ENV=production`
+  - `PORT=5000`
+  - `ALLOW_INSECURE_LOCAL_DB=0`
+  - `GUNICORN_WORKERS=2`
+  - `GUNICORN_THREADS=4`
+  - `SECRET_KEY` *(privada, 32+ caracteres)*
+  - `DATABASE_URL` *(privada de Neon con `?sslmode=verify-full&channel_binding=require&sslrootcert=/etc/ssl/certs/ca-certificates.crt`)*
+- **Ajustes de despliegue en Railway:**
+  - **Healthcheck Path:** `/health` (Timeout: `300` segundos).
+  - **Pre-deploy Command:** `/bin/sh -c "flask --app run init-db && flask --app run seed-cards"` (Timeout: `180` segundos).
+  - **Custom Start Command:** vacío (usa el `CMD` de la etapa `prod` del `Dockerfile`).
+  - **Autodeploy directo:** ya desactivado en Railway para que el despliegue provenga únicamente del CD tras aprobar CI.
+- **Protección de `main` en GitHub:** exigir Pull Request, aprobación y checks obligatorios (`CI - Pruebas unitarias`) antes de hacer merge a `main`, sin push directo ni force-push.
 
-Requisitos del proveedor: inyectar variables de entorno, proveer PostgreSQL 16 accesible (idealmente con TLS) y exponer HTTPS hacia el usuario final.
+### 10.2 Pre-deploy (inicialización de Neon)
+La inicialización idempotente de tablas y cartas se ejecuta automáticamente en cada despliegue mediante el **Pre-deploy Command** configurado en Railway:
+```sh
+/bin/sh -c "flask --app run init-db && flask --app run seed-cards"
+```
+No se requiere ejecutar `railway run` manualmente desde equipos locales ni acceder a Neon desde el runner de GitHub Actions.
 
----
+### 10.3 Pipeline CI/CD y `RAILWAY_TOKEN`
+- **Flujo:** `.github/workflows/deploy.yml` se activa mediante `workflow_run` únicamente cuando `"CI - Pruebas unitarias"` concluye con `success` tras un `push` a `main` en el repositorio original (`sin workflow_dispatch`).
+- **Identidad inequívoca del despliegue:** `.github/scripts/railway_cd.py` genera un marcador único `gh-cd:<sha>:run-<GITHUB_RUN_ID>-attempt-<GITHUB_RUN_ATTEMPT>`, ejecuta `railway up --service loteria --environment production --message <marcador> --detach --json`, correlaciona y fija exclusivamente ese `deployment.id` (rechazando IDs ambiguos, históricos o ajenos), espera a que alcance `SUCCESS` y solo entonces valida `GET https://loteria-production-21fd2f4c.up.railway.app/health` (`200 OK` con `status=ok` y `database=ok`).
+- **Concurrencia y verificación de SHA:**
+  - La concurrencia (`group: deploy-production-...`, `cancel-in-progress: false`) está aplicada **al job autorizado `deploy`**, evitando que ejecuciones rechazadas interfieran con despliegues válidos. En el comportamiento por defecto de GitHub Actions (`queue: single`), `cancel-in-progress: false` conserva como máximo **1 ejecución pendiente** (si llega una tercera, reemplaza a la pendiente anterior), por lo que no garantiza conservar todas las ejecuciones pendientes en cola ilimitada.
+  - El SHA probado se descarga con `actions/checkout@v4` y se verifica contra `origin/main` antes de instalar la CLI y nuevamente **justo antes** de invocar `railway up`. Limitación: cambios concurrentes en `main` o acciones manuales externas en Railway durante la ventana de subida no pueden bloquearse atómicamente desde el runner.
+- **Configurar `RAILWAY_TOKEN` y `RAILWAY_PROJECT_ID` en GitHub:**
+  1. En Railway (`production`), generar un **Project Token** limitado al entorno `production`.
+  2. En GitHub, ir a **Settings → Environments → `production` → Add environment secret** y crear `RAILWAY_TOKEN`.
+  3. *(Recomendado para runners sin vinculación previa)*: definir la variable de entorno/repositorio `RAILWAY_PROJECT_ID` para selección explícita junto con `--service loteria --environment production`.
+- **Dependencias pendientes en CI (`ci.yml`):** el workflow `"CI - Pruebas unitarias"` debe ejecutar en `push` a `main`, instalar `requirements-dev.txt` y definir `APP_ENV=testing` junto con `TEST_DATABASE_URL` (separada de `DATABASE_URL`).
 
-## 11. Base para despliegue y rollback por imagen versionada
+### 10.4 Procedimiento de Rollback
+Nunca realizar `force-push` a `main` ni desplegar manualmente saltando CI:
+1. Abrir un **Issue** documentando el incidente, SHA afectado y evidencia de `/health` o logs.
+2. Revertir el cambio según el tipo de merge aplicado en `main`:
+   - **Commit normal / Squash / Rebase:**
+     ```bash
+     git checkout main && git pull
+     git checkout -b fix/revert-<sha-corto>
+     git revert <sha-del-commit-fallido>
+     git push -u origin fix/revert-<sha-corto>
+     ```
+   - **Merge commit (dos padres):**
+     ```bash
+     git revert -m 1 <sha-del-merge-commit>
+     ```
+   - **Advertencia crítica:** `git revert` revierte únicamente el código fuente; **no** revierte automáticamente cambios de esquema o datos en PostgreSQL (Neon), los cuales deben evaluarse y migrarse por separado si aplica.
+3. Abrir **Pull Request** hacia `main`, esperar aprobación y `CI - Pruebas unitarias` en verde.
+4. Al hacer merge a `main`, `.github/workflows/deploy.yml` desplegará la versión revertida y verificará `/health` (aún pendiente de demostración en ejecución real).
 
-- Publicar cada release con etiqueta inmutable (ej. `v1.0.0` o SHA de commit `sha-abcdef1`), evitando depender únicamente de `latest`.
-- **Flujo de despliegue**:
-  1. Construir y etiquetar imagen versionada.
-  2. Ejecutar `init-db` y `seed-cards` (idempotentes).
-  3. Desplegar nueva versión y esperar `GET /health` -> `200 OK`.
-  4. Conmutar tráfico hacia la nueva revisión.
-- **Rollback**:
-  - Apuntar el servicio o balanceador nuevamente al tag/digest de la imagen anterior y verificar `GET /health` -> `200 OK`.
+### 10.5 Limitaciones de los planes gratuitos
+- **Railway Free:** cuota mensual limitada de créditos/horas de ejecución y posible suspensión/cold start si se agota el saldo gratuito.
+- **Neon Free:** límites de almacenamiento, horas de cómputo y auto-suspensión tras inactividad (puede añadir ~1–2 s de latencia en la primera consulta tras despertar).
+- **Nota operativa:** los datos de juego se conservan en Neon; `init-db` y `seed-cards` son idempotentes.
