@@ -1,5 +1,5 @@
-/* 
- * Tablero del alumno
+/* Tablero del alumno en el celular (SCRUM-19).
+ *
  * - Marcar / desmarcar cartas con el dedo (las marcas se guardan en el
  *   navegador para sobrevivir a una recarga).
  * - Consulta GET /api/games/<code>/state cada ~1.5 s: carta actual, estado de
