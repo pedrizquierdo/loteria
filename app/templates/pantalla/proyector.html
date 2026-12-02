@@ -15,7 +15,7 @@
     <div class="guirnalda" aria-hidden="true"></div>
 
     <header class="barra-sup">
-        <div class="marca"><span aria-hidden="true">★</span> Lotería Mexicana</div>
+        <a class="marca" href="{{ url_for('main.index') }}" style="text-decoration:none;"><span aria-hidden="true">★</span> Lotería Mexicana</a>
         <div class="sala-info">
             Sala <strong>{{ code }}</strong>
             <span class="sep" aria-hidden="true">·</span>
@@ -23,7 +23,10 @@
             <span class="sep" aria-hidden="true">·</span>
             <span>Figura: <strong data-figura>—</strong></span>
         </div>
-        <button type="button" class="boton-pantalla" data-pantalla-completa>Pantalla completa (F)</button>
+        <div class="acciones-barra">
+            <a class="boton-panel" href="{{ url_for('panel.control', code=code) }}">Panel del profesor</a>
+            <button type="button" class="boton-pantalla" data-pantalla-completa>Pantalla completa (F)</button>
+        </div>
     </header>
 
     <main class="escenario">
@@ -42,7 +45,7 @@
         <!-- Durante la partida: carta actual en grande e historial. -->
         <section class="fase fase-juego" data-fase-juego hidden>
             <div class="carta-grande" data-carta-caja>
-                <img data-carta-img alt="" width="560" height="1003" hidden>
+                <img data-carta-img alt="" hidden>
                 <div class="carta-reverso" data-carta-reverso aria-hidden="true">?</div>
             </div>
 
