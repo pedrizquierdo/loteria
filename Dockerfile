@@ -17,7 +17,7 @@ COPY . .
 RUN for n in $(seq 1 54); do \
     test -s "app/static/images/cartas/$n.webp" || { echo "Falta la imagen de la carta $n"; exit 1; }; \
     done \
-    && for f in js/comun.js js/jugador.js js/pantalla.js css/tablero.css css/pantalla.css; do \
+    && for f in js/comun.js js/jugador.js js/pantalla.js css/tablero.css css/pantalla.css css/inicio.css; do \
     test -s "app/static/$f" || { echo "Falta app/static/$f"; exit 1; }; \
     done
 

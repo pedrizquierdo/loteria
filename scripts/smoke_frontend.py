@@ -100,6 +100,7 @@ def probar_estaticos(anonimo):
     rutas = [
         "/static/css/tablero.css",
         "/static/css/pantalla.css",
+        "/static/css/inicio.css",
         "/static/js/comun.js",
         "/static/js/jugador.js",
         "/static/js/pantalla.js",
@@ -148,6 +149,12 @@ def main(base):
     paso("la app y la base responden en /health")
 
     probar_estaticos(anonimo)
+
+    status, html = anonimo.html("/")
+    comprobar(status == 200 and "¡Juguemos Lotería!" in html, f"la página principal no carga bien: {status}")
+    for enlace in ("/salas/unirse", "/salas/crear", "/panel/", "/ranking", "/auth/login", "/auth/registro", "css/inicio.css"):
+        comprobar(enlace in html, f"la página principal no enlaza a {enlace!r}")
+    paso("la página principal carga con sus accesos de alumno, profesor, ranking y cómo jugar")
 
     # --- El profesor crea la sala por el formulario web ---
     registrar(profe, nombre_profe, "profesor")

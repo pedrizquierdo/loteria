@@ -51,7 +51,7 @@ jobs:
             cd /app
             cartas=$(ls app/static/images/cartas/*.webp | wc -l)
             [ "$cartas" -eq 54 ] || { echo "Se esperaban 54 cartas y hay $cartas"; exit 1; }
-            for f in css/tablero.css css/pantalla.css js/comun.js js/jugador.js js/pantalla.js; do
+            for f in css/tablero.css css/pantalla.css css/inicio.css js/comun.js js/jugador.js js/pantalla.js; do
               [ -s "app/static/$f" ] || { echo "Falta app/static/$f"; exit 1; }
             done
             [ -s app/templates/pantalla/proyector.html ] || { echo "Falta la plantilla de la pantalla del profe"; exit 1; }
