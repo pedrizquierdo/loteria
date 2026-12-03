@@ -1,4 +1,6 @@
-from flask import Blueprint, jsonify
+import os
+
+from flask import Blueprint, jsonify, make_response
 from sqlalchemy import text
 
 from app.db import db
@@ -16,4 +18,8 @@ def health():
 
     healthy = db_status == "ok"
     body = {"status": "ok" if healthy else "degraded", "database": db_status}
-    return jsonify(body), 200 if healthy else 503
+    response = make_response(jsonify(body), 200 if healthy else 503)
+    deployment_id = (os.environ.get("RAILWAY_DEPLOYMENT_ID") or "").strip()
+    if deployment_id:
+        response.headers["X-Deployment-Id"] = deployment_id
+    return response

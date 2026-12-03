@@ -1,0 +1,4 @@
+services:
+  app:
+    cpus: "${BENCH_APP_CPUS:-1.0}"
+    mem_limit: "${BENCH_APP_MEM:-512m}"

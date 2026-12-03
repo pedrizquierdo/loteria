@@ -1,0 +1,68 @@
+name: CI - Pruebas unitarias
+# No cambiar este nombre: `deploy.yml` espera a este workflow por nombre.
+# Incluye dos jobs obligatorios: pruebas unitarias y prueba de humo del
+# frontend. El workflow solo termina en `success` si pasan ambos.
+
+# Se ejecuta:
+# - en cada push a cualquier branch (feature-*, test-*, etc.) y también a main,
+#   es decir, después de integrar cambios a main
+# - en cada Pull Request hacia main
+on:
+  push:
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  test:
+    # Nombre del check que se marca como "required" en la protección de main.
+    name: Pruebas unitarias
+    runs-on: ubuntu-latest
+
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: loteria_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d loteria_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      APP_ENV: testing
+      TEST_DATABASE_URL: postgresql+psycopg2://ci_user:ci_password@localhost:5432/loteria_test
+      SECRET_KEY: clave-solo-para-ci
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Instalar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Instalar dependencias de desarrollo
+        run: pip install -r requirements-dev.txt
+
+      - name: Ejecutar pruebas
+        run: python -m pytest -v
+
+  # Prueba de humo del frontend (SCRUM-21): construye la imagen de Docker,
+  # levanta la app con Postgres y recorre el flujo web completo. Va después de
+  # las pruebas unitarias; si falla, todo este workflow falla y `deploy.yml`
+  # no despliega. Marcar también este check como obligatorio en main.
+  humo:
+    name: Prueba de humo del frontend
+    needs: test
+    permissions:
+      contents: read
+    uses: ./.github/workflows/smoke-frontend.yml

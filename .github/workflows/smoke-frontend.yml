@@ -4,18 +4,17 @@ name: Prueba de humo del frontend
 # el despliegue, comprueba que los archivos estáticos entraron completos y
 # corre una prueba de humo del tablero contra la app levantada.
 
+#
+# No se dispara sola: la llama `ci.yml` ("CI - Pruebas unitarias") como un job
+# más, después de las pruebas unitarias. Así ese workflow solo termina en
+# `success` si pasan las dos, y `deploy.yml` (que espera a ese workflow) no
+# despliega si falla cualquiera. `workflow_dispatch` permite correrla a mano.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: humo-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   humo:

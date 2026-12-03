@@ -1,22 +1,118 @@
 import os
+from collections.abc import Mapping
 
 import pytest
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 from app import create_app
-from config import Config
+from config import TestingConfig, normalize_database_url, parse_postgres_url
+
+_LOCAL_OR_CI_TEST_HOSTS = frozenset(
+    {"localhost", "127.0.0.1", "::1", "db", "postgres", "postgresql"}
+)
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_LIBPQ_REDIRECT_ENV_VARS = (
+    "PGHOST",
+    "PGHOSTADDR",
+    "PGPORT",
+    "PGDATABASE",
+    "PGSERVICE",
+    "PGSERVICEFILE",
+    "PGPASSFILE",
+    "PGOPTIONS",
+)
 
 
-class TestConfig(Config):
+def _normalize_host(host: str | None) -> str:
+    cleaned = (host or "").strip().lower()
+    if cleaned in _LOOPBACK_HOSTS:
+        return "localhost"
+    return cleaned
+
+
+def _is_disposable_test_db_name(db_name: str) -> bool:
+    lowered = db_name.strip().lower()
+    return (
+        lowered == "loteria_test"
+        or lowered.startswith("test_")
+        or lowered.endswith("_test")
+        or lowered.endswith("-test")
+    )
+
+
+def validate_test_database_url(
+    test_db_url: str | None,
+    normal_db_url: str | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    """Valida que TEST_DATABASE_URL apunte a una BD desechable separada de DATABASE_URL."""
+    active_env = os.environ if env is None else env
+    active_libpq = [var for var in _LIBPQ_REDIRECT_ENV_VARS if (active_env.get(var) or "").strip()]
+    if active_libpq:
+        raise RuntimeError(
+            "Variables ambientales de libpq activas pueden redirigir pruebas destructivas: "
+            + ", ".join(active_libpq)
+        )
+
+    raw_test = (test_db_url or "").strip()
+    if not raw_test:
+        raise RuntimeError(
+            "Define TEST_DATABASE_URL explícitamente para correr las pruebas de BD "
+            "(no se usa DATABASE_URL como respaldo por seguridad)."
+        )
+
+    test_url = parse_postgres_url(raw_test, context="pruebas")
+    test_target = (
+        _normalize_host(test_url.host),
+        test_url.port or 5432,
+        test_url.database,
+    )
+
+    raw_normal = (normal_db_url or "").strip()
+    if raw_normal:
+        try:
+            normal_url = make_url(raw_normal)
+        except (ArgumentError, ValueError, TypeError):
+            normal_url = None
+        if normal_url is not None and normal_url.host and normal_url.database:
+            normal_target = (
+                _normalize_host(normal_url.host),
+                normal_url.port or 5432,
+                normal_url.database,
+            )
+            if test_target == normal_target:
+                raise RuntimeError(
+                    "TEST_DATABASE_URL no puede coincidir en host, puerto y base de datos "
+                    "con DATABASE_URL."
+                )
+
+    if not _is_disposable_test_db_name(test_url.database):
+        raise RuntimeError(
+            "TEST_DATABASE_URL debe apuntar a una base de datos desechable autorizada "
+            "(ej. loteria_test, test_* o *_test)."
+        )
+
+    host_lower = (test_url.host or "").strip().lower()
+    if host_lower not in _LOCAL_OR_CI_TEST_HOSTS:
+        raise RuntimeError(
+            "TEST_DATABASE_URL debe apuntar a un destino local o de CI autorizado "
+            "para pruebas destructivas."
+        )
+
+    return normalize_database_url(test_url)
+
+
+class TestConfig(TestingConfig):
     """Configuración de pruebas.
 
-    Usa TEST_DATABASE_URL si existe; si no, la DATABASE_URL normal
-    (la base de Postgres del docker-compose).
+    Exige TEST_DATABASE_URL explícita para evitar ejecutar pruebas
+    destructivas (TRUNCATE) sobre DATABASE_URL de desarrollo o producción.
     """
 
     TESTING = True
-    SQLALCHEMY_DATABASE_URI = os.environ.get(
-        "TEST_DATABASE_URL", os.environ.get("DATABASE_URL")
-    )
+    SQLALCHEMY_DATABASE_URI = None
 
 
 class UnreachableDBConfig(TestConfig):
@@ -29,9 +125,22 @@ class UnreachableDBConfig(TestConfig):
 
 @pytest.fixture
 def app():
-    if not TestConfig.SQLALCHEMY_DATABASE_URI:
-        pytest.fail("Define DATABASE_URL o TEST_DATABASE_URL para correr las pruebas")
-    return create_app(TestConfig)
+    env = os.environ.get("APP_ENV", "").strip().lower()
+    if env in ("production", "prod"):
+        pytest.fail("No ejecutes pruebas con APP_ENV=production.")
+
+    try:
+        validated_url = validate_test_database_url(
+            os.environ.get("TEST_DATABASE_URL"),
+            os.environ.get("DATABASE_URL"),
+        )
+    except RuntimeError as exc:
+        pytest.fail(str(exc))
+
+    class RuntimeTestConfig(TestConfig):
+        SQLALCHEMY_DATABASE_URI = validated_url
+
+    return create_app(RuntimeTestConfig)
 
 
 @pytest.fixture
