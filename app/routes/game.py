@@ -13,7 +13,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
-from app.auth import require_host, require_player, require_player_o_invitado
+from app.auth import (
+    puede_usar_tablero,
+    require_host,
+    require_player,
+    require_player_o_invitado,
+)
 from app.db import db
 from app.errors import ApiError, respuesta_de_error
 from app.game import DIFICULTADES, barajar_mazo, generar_tablero, validar_victoria
@@ -339,7 +344,8 @@ def cantar_loteria(code):
     tablero = (
         db.session.query(Board).filter_by(game_id=partida.id, user_id=g.user.id).one_or_none()
     )
-    if tablero is None:
+    # Un invitado solo reclama con el tablero que obtuvo desde este navegador.
+    if tablero is None or not puede_usar_tablero(tablero):
         raise ApiError(404, "No tienes tablero en esta partida; únete primero.")
 
     cartas_tablero = [c.card_id for c in tablero.cards]  # ordenadas por posición
