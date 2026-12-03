@@ -2,7 +2,16 @@
 
 from flask import Blueprint, jsonify, redirect, render_template, request, session, url_for
 
-from app.auth import SESSION_USER_ID, usuario_actual
+from app.auth import (
+    SESSION_USER_ID,
+    es_anfitrion_de,
+    puede_usar_tablero,
+    recordar_sala_anfitrion,
+    recordar_tablero_invitado,
+    salas_anfitrion_en_sesion,
+    tableros_invitado_en_sesion,
+    usuario_actual,
+)
 from app.db import db
 from app.models import DIFICULTADES_VALIDAS, FIGURAS, MODOS
 from app.salas import (
@@ -45,6 +54,14 @@ def _username_en_sesion():
     if usuario is not None:
         return usuario.username
     return session.get("username")
+
+
+def _tablero_propio(partida, username):
+    """Tablero de `username` en la sala, solo si esta sesión puede usarlo."""
+    tablero = obtener_tablero_jugador(partida, username)
+    if tablero is None or not puede_usar_tablero(tablero):
+        return None
+    return tablero
 
 
 def _guardar_identidad_sala(usuario, usuario_sesion):
@@ -93,6 +110,7 @@ def crear():
             difficulty=valores["difficulty"],
             mode=valores["mode"],
             usuario_autenticado=usuario_sesion,
+            salas_anfitrion=salas_anfitrion_en_sesion(),
         )
     except SalaError as err:
         db.session.rollback()
@@ -108,6 +126,8 @@ def crear():
         )
 
     _guardar_identidad_sala(profesor, usuario_sesion)
+    if usuario_sesion is None or usuario_sesion.id != profesor.id:
+        recordar_sala_anfitrion(partida.id)
     return redirect(url_for("salas.ver_sala", code=partida.code))
 
 
@@ -148,8 +168,11 @@ def unirse():
     codigo_crudo = request.form.get("code") or ""
     nombre_crudo = request.form.get("username") or ""
     try:
-        partida, _tablero, jugador, _creado = unirse_a_sala(
-            codigo_crudo, nombre_crudo, usuario_autenticado=usuario_sesion
+        partida, tablero, jugador, _creado = unirse_a_sala(
+            codigo_crudo,
+            nombre_crudo,
+            usuario_autenticado=usuario_sesion,
+            tableros_invitado=tableros_invitado_en_sesion(),
         )
     except SalaError as err:
         db.session.rollback()
@@ -168,6 +191,8 @@ def unirse():
         )
 
     _guardar_identidad_sala(jugador, usuario_sesion)
+    if usuario_sesion is None or usuario_sesion.id != jugador.id:
+        recordar_tablero_invitado(tablero.id)
     return redirect(url_for("salas.vista_jugador", code=partida.code))
 
 
@@ -194,7 +219,7 @@ def ver_sala(code):
         )
 
     usuario_actual_nombre = _username_en_sesion()
-    if usuario_actual_nombre and usuario_actual_nombre == partida.host.username:
+    if es_anfitrion_de(partida):
         enlace_unirse = url_for("salas.unirse", code=partida.code, _external=True)
         return render_template(
             "salas/profesor.html",
@@ -202,10 +227,7 @@ def ver_sala(code):
             enlace_unirse=enlace_unirse,
         )
 
-    if (
-        usuario_actual_nombre
-        and obtener_tablero_jugador(partida, usuario_actual_nombre) is not None
-    ):
+    if _tablero_propio(partida, usuario_actual_nombre) is not None:
         return redirect(url_for("salas.vista_jugador", code=partida.code))
 
     return redirect(url_for("salas.unirse", code=partida.code))
@@ -227,7 +249,7 @@ def vista_jugador(code):
         )
 
     usuario_actual_nombre = _username_en_sesion()
-    tablero = obtener_tablero_jugador(partida, usuario_actual_nombre)
+    tablero = _tablero_propio(partida, usuario_actual_nombre)
     if tablero is None:
         return redirect(url_for("salas.unirse", code=partida.code))
 
