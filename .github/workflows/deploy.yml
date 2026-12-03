@@ -1,0 +1,80 @@
+name: CD - Despliegue a Producción (Railway)
+
+on:
+  workflow_run:
+    workflows:
+      - "CI - Pruebas unitarias"
+    types:
+      - completed
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Desplegar en Railway (production)
+    if: >-
+      vars.CD_PRODUCTION_ENABLED == 'true' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    concurrency:
+      group: deploy-production-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://loteria-production-21fd2f4c.up.railway.app
+
+    steps:
+      - name: Descargar SHA exacto validado por CI
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Verificar que el SHA no esté obsoleto (previo a instalar CLI)
+        run: |
+          set -euo pipefail
+          MAIN_SHA="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          TESTED_SHA="${{ github.event.workflow_run.head_sha }}"
+          if [ -z "$MAIN_SHA" ] || [ "$TESTED_SHA" != "$MAIN_SHA" ]; then
+            echo "::error::SHA probado ($TESTED_SHA) obsoleto respecto a origin/main ($MAIN_SHA). Despliegue cancelado."
+            exit 1
+          fi
+
+      - name: Configurar Node.js para Railway CLI
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Instalar Railway CLI (versión fijada)
+        run: |
+          set -euo pipefail
+          npm install --global @railway/cli@5.75.0
+          railway --version
+
+      - name: Re-verificar SHA remoto de main inmediatamente antes de desplegar
+        run: |
+          set -euo pipefail
+          MAIN_SHA="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          TESTED_SHA="${{ github.event.workflow_run.head_sha }}"
+          if [ -z "$MAIN_SHA" ] || [ "$TESTED_SHA" != "$MAIN_SHA" ]; then
+            echo "::error::La punta remota de origin/main cambió a $MAIN_SHA durante la preparación. Despliegue cancelado."
+            exit 1
+          fi
+
+      - name: Desplegar en Railway, fijar ID y verificar /health
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+          RAILWAY_SERVICE: loteria
+          RAILWAY_ENVIRONMENT: production
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEALTH_URL: https://loteria-production-21fd2f4c.up.railway.app/health
+        run: python3 .github/scripts/railway_cd.py
