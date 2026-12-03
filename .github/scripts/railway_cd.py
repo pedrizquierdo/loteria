@@ -54,7 +54,7 @@ def get_remote_main_sha(remote: str = "origin", timeout_s: float = 15.0) -> str:
 
 
 def parse_railway_up_output(stdout_text: str) -> str | None:
-    """Extrae un deployment ID inequívoco de la salida JSON/NDJSON de `railway up --json`."""
+    """Extrae `deploymentId` explícito de la salida JSON/NDJSON de `railway up --json`."""
     ids_found: set[str] = set()
     for raw_line in stdout_text.splitlines():
         line = raw_line.strip()
@@ -66,12 +66,12 @@ def parse_railway_up_output(stdout_text: str) -> str | None:
             continue
         if not isinstance(obj, dict):
             continue
-        dep_id = obj.get("deploymentId") or obj.get("id")
+        dep_id = obj.get("deploymentId")
         if isinstance(dep_id, str) and dep_id.strip():
             ids_found.add(dep_id.strip())
 
     if len(ids_found) > 1:
-        raise DeployError("Salida ambigua de railway up: múltiples deployment IDs detectados.")
+        raise DeployError("Salida ambigua de railway up: múltiples deploymentId detectados.")
     return next(iter(ids_found), None)
 
 
@@ -91,10 +91,12 @@ def resolve_target_deployment_id(
     marker: str,
     before_ids: set[str],
 ) -> str | None:
-    """Correlaciona estrictamente el despliegue actual por marcador exacto.
+    """Correlaciona el despliegue actual por `deploymentId` directo o marcador exacto.
 
-    Nunca acepta un `direct_id` no visible aún en la lista, ni coincidencias
-    parciales por subcadena, ni despliegues históricos o sin el marcador exacto.
+    - Si `direct_id` está presente: rechaza históricos, duplicados, marcadores
+      contrarios o marcadores exactos en otro ID; permite `meta` ausente/`None`
+      cuando `direct_id` es nuevo y aparece una sola vez en el listado.
+    - Si `direct_id` es None: usa exclusivamente marcador exacto, nuevo y único.
     """
     if direct_id is not None and direct_id in before_ids:
         raise DeployError(
@@ -117,27 +119,41 @@ def resolve_target_deployment_id(
             f"ID ambiguo: múltiples despliegues ({len(marker_matches)}) coinciden con {marker}."
         )
 
+    if direct_id is not None:
+        if len(marker_matches) == 1 and marker_matches[0].get("id") != direct_id:
+            raise DeployError(
+                f"ID contradictorio: railway up devolvió {direct_id} pero el marcador coincide con "
+                f"{marker_matches[0].get('id')}."
+            )
+
+        direct_matches = [d for d in deployments if d.get("id") == direct_id]
+        if len(direct_matches) > 1:
+            raise DeployError(
+                f"ID ambiguo: múltiples entradas ({len(direct_matches)}) para {direct_id}."
+            )
+        if len(direct_matches) == 0:
+            # Todavía no visible en `railway deployment list`: seguir polling acotado.
+            return None
+
+        dep_marker = _extract_marker_from_meta(direct_matches[0].get("meta"))
+        if dep_marker is not None and dep_marker != marker:
+            raise DeployError(
+                f"Despliegue ajeno con marcador contrario para {direct_id}: {dep_marker!r}."
+            )
+        return direct_id
+
     if len(marker_matches) == 1:
         matched_id = marker_matches[0].get("id")
         if not isinstance(matched_id, str) or not matched_id.strip():
             raise DeployError("El despliegue correlacionado no contiene un id válido.")
-        if direct_id is not None and matched_id != direct_id:
+        id_occurrences = [d for d in deployments if d.get("id") == matched_id]
+        if len(id_occurrences) > 1:
             raise DeployError(
-                f"ID ambiguo: railway up devolvió {direct_id} pero el marcador coincide con {matched_id}."
+                f"ID ambiguo: múltiples entradas ({len(id_occurrences)}) para {matched_id}."
             )
         return matched_id
 
-    # Si direct_id ya es visible en la lista pero no tiene exactamente nuestro marcador,
-    # es un despliegue ajeno (con otro commitMessage o sin marcador gh-cd).
-    if direct_id is not None:
-        for dep in deployments:
-            if dep.get("id") == direct_id:
-                dep_marker = _extract_marker_from_meta(dep.get("meta"))
-                raise DeployError(
-                    f"Despliegue ajeno o sin marcador exacto: {direct_id} (meta={dep_marker!r})."
-                )
-
-    # Todavía no visible en `railway deployment list`: seguir esperando dentro del timeout.
+    # Sin direct_id y sin marcador exacto: seguir esperando o fallar por timeout.
     return None
 
 
@@ -314,6 +330,7 @@ def main() -> int:
         health_url,
         expected_deployment_id=target_id,
         deployment_confirmed=True,
+        fetch_fn=default_fetch_health,
         max_attempts=12,
         interval_s=5.0,
     )
