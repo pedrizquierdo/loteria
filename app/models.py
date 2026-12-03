@@ -1,10 +1,13 @@
 """Modelos de base de datos (solo datos; la lógica del juego vive en app/game/)."""
 
-import secrets
 from datetime import datetime, timezone
+from sqlalchemy import event
 
 from app.db import db
 from app.game.constantes import CARTAS, DIFICULTADES, TAMANO_TABLERO
+from app.identity_schema import (
+    SESSION_TOKEN_DEFAULT, UUID_DEFAULT, instalar_identidad_inicial, proteger_public_id_inicial,
+)
 
 ROLES = ("profesor", "jugador")
 FIGURAS = ("fila", "columna", "diagonal", "cuatro_esquinas", "tablero_lleno")
@@ -25,16 +28,21 @@ def _en(columna, valores):
 
 class User(db.Model):
     __tablename__ = "users"
-    __table_args__ = (db.CheckConstraint(_en("role", ROLES), name="ck_users_role"),)
+    __table_args__ = (
+        db.CheckConstraint(_en("role", ROLES), name="ck_users_role"),
+        db.UniqueConstraint("session_token", name="uq_users_session_token"),
+        db.UniqueConstraint("canonical_username", name="uq_users_canonical_username"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(80), unique=True, nullable=False)
+    canonical_username = db.Column(db.Text, nullable=True, server_default=db.FetchedValue())
     display_name = db.Column(db.String(80), nullable=True)
     is_guest = db.Column(
         db.Boolean, nullable=False, default=False, server_default=db.text("false")
     )
     session_token = db.Column(
-        db.String(32), nullable=False, default=lambda: secrets.token_hex(16)
+        db.String(32), nullable=False, server_default=db.text(SESSION_TOKEN_DEFAULT)
     )
     password_hash = db.Column(db.String(255), nullable=False)
     role = db.Column(db.String(20), nullable=False, default="jugador")
@@ -50,6 +58,9 @@ class User(db.Model):
 
     def __repr__(self):
         return f"<User {self.nombre_visible} ({self.role})>"
+
+
+event.listen(User.__table__, "after_create", instalar_identidad_inicial)
 
 
 class Card(db.Model):
@@ -114,12 +125,16 @@ class Board(db.Model):
     __tablename__ = "boards"
     __table_args__ = (
         db.UniqueConstraint("game_id", "user_id", name="uq_boards_game_user"),
+        db.UniqueConstraint("public_id", name="uq_boards_public_id"),
+        db.UniqueConstraint("guest_token", name="uq_boards_guest_token"),
     )
 
     id = db.Column(db.Integer, primary_key=True)
     game_id = db.Column(db.Integer, db.ForeignKey("games.id"), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     seed = db.Column(db.BigInteger, nullable=False)
+    public_id = db.Column(db.Uuid, nullable=False, server_default=db.text(UUID_DEFAULT))
+    guest_token = db.Column(db.Uuid, nullable=False, server_default=db.text(UUID_DEFAULT))
 
     game = db.relationship("Game", back_populates="boards")
     user = db.relationship("User", back_populates="boards")
@@ -133,6 +148,9 @@ class Board(db.Model):
 
     def __repr__(self):
         return f"<Board game={self.game_id} user={self.user_id}>"
+
+
+event.listen(Board.__table__, "after_create", proteger_public_id_inicial)
 
 
 class BoardCard(db.Model):

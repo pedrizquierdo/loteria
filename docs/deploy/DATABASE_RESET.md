@@ -1,62 +1,31 @@
-# Procedimiento Administrativo de Limpieza de Base de Datos
+# Limpieza administrativa de la base de datos
 
-> **Advertencia:** Este procedimiento **nunca** debe ejecutarse automáticamente durante un despliegue ni sin autorización expresa. Está diseñado para ejecutarse de forma manual y controlada cuando se requiera limpiar datos operativos conservando la estructura y las 54 cartas.
+La limpieza requiere autorización operativa independiente y un ensayo desechable. Se realiza durante una ventana de mantenimiento, fuera del pre-deploy.
 
----
+1. Registrar el proyecto, rama y endpoint de cómputo esperados en Neon, el nombre de la base y la versión del despliegue. Comparar estos datos con la consola autorizada y la conexión efectiva. Confirmar `current_database()`, `current_user` y la versión por una conexión directa con TLS. Usar una credencial protegida y evitar imprimir el DSN.
+2. Mantener bajo control el CD y comprobar que no hay despliegues en vuelo. Cerrar las escrituras públicas, detener workers y tareas, y drenar las conexiones de escritura. Mantener la exclusión desde antes del respaldo hasta después de validar el servicio. `pg_stat_activity` sirve de comprobación adicional. Si hay partidas `en_juego`, esperar a que terminen.
+3. Ejecutar `flask --app run verify-db` y comprobar la integridad de las relaciones. Registrar los conteos de las siete tablas, el inventario de cartas y los valores de secuencias.
+4. Tomar un respaldo lógico completo con `pg_dump --format=custom --no-owner --no-acl` desde la conexión comprobada. Guardar el dump cifrado, con acceso restringido y checksum. Restaurarlo en una base aislada con `pg_restore --exit-on-error --single-transaction`. Comparar conteos, cartas, relaciones y secuencias, ejecutar `verify-db` y verificar `/health` en la copia. Continuar solo después de una restauración satisfactoria.
 
-## 1. Verificar destino sin exponer credenciales
+## Transacción
 
-Antes de cualquier operación, confirmar host, puerto y nombre de base de datos desde la URL configurada (sin imprimir usuario ni contraseña):
-
-```bash
-python -c "import os; from sqlalchemy.engine import make_url; u = make_url(os.environ['DATABASE_URL']); print(f'host={u.host} port={u.port} db={u.database}')"
-```
-
----
-
-## 2. Obtener conteos previos de las 7 tablas
-
-```sql
-SELECT 'users' AS tabla, COUNT(*) FROM users
-UNION ALL SELECT 'cards', COUNT(*) FROM cards
-UNION ALL SELECT 'games', COUNT(*) FROM games
-UNION ALL SELECT 'boards', COUNT(*) FROM boards
-UNION ALL SELECT 'board_cards', COUNT(*) FROM board_cards
-UNION ALL SELECT 'called_cards', COUNT(*) FROM called_cards
-UNION ALL SELECT 'winners', COUNT(*) FROM winners;
-```
-
----
-
-## 3. Realizar respaldo recuperable previo
-
-Ejecutar un respaldo lógico completo antes de modificar datos:
-
-```bash
-pg_dump --format=custom --no-owner --no-acl "$DATABASE_URL" -f respaldo_pre_limpieza.dump
-```
-
-Verificar que el archivo no esté vacío (`pg_restore --list respaldo_pre_limpieza.dump | head`).
-
----
-
-## 4. Garantizar ausencia de partidas activas y escrituras concurrentes
-
-1. Comprobar que no existan partidas en curso:
-   ```sql
-   SELECT COUNT(*) AS partidas_activas FROM games WHERE status = 'en_juego';
-   ```
-   Si `partidas_activas > 0`, **abortar** o esperar a que finalicen.
-2. Verificar conexiones activas distintas a la sesión administrativa en `pg_stat_activity`. Si es necesario, pausar temporalmente el servicio de aplicación o activar modo mantenimiento para evitar escrituras concurrentes.
-
----
-
-## 5. Limpieza transaccional (conservando `cards` y estructura)
-
-Ejecutar dentro de una única transacción, **sin reiniciar secuencias/identificadores innecesariamente** y conservando intactas las 54 cartas (`cards`):
+Usar un cliente que pare al primer error, por ejemplo `psql -X -v ON_ERROR_STOP=1`. Los bloqueos de tabla refuerzan la exclusión de escritores.
 
 ```sql
 BEGIN;
+SET LOCAL lock_timeout = '10s';
+LOCK TABLE users, cards, games, boards, board_cards, called_cards, winners
+  IN SHARE ROW EXCLUSIVE MODE;
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM games WHERE status = 'en_juego') THEN
+    RAISE EXCEPTION 'Hay partidas activas';
+  END IF;
+  IF (SELECT array_agg(id ORDER BY id) FROM cards)
+     IS DISTINCT FROM ARRAY(SELECT generate_series(1, 54)) THEN
+    RAISE EXCEPTION 'El inventario de cartas no coincide';
+  END IF;
+END $$;
 
 DELETE FROM winners;
 DELETE FROM called_cards;
@@ -65,27 +34,31 @@ DELETE FROM boards;
 DELETE FROM games;
 DELETE FROM users;
 
+SELECT 'users' AS tabla, count(*) FROM users
+UNION ALL SELECT 'cards', count(*) FROM cards
+UNION ALL SELECT 'games', count(*) FROM games
+UNION ALL SELECT 'boards', count(*) FROM boards
+UNION ALL SELECT 'board_cards', count(*) FROM board_cards
+UNION ALL SELECT 'called_cards', count(*) FROM called_cards
+UNION ALL SELECT 'winners', count(*) FROM winners;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM users) OR EXISTS (SELECT FROM games)
+     OR EXISTS (SELECT FROM boards) OR EXISTS (SELECT FROM board_cards)
+     OR EXISTS (SELECT FROM called_cards) OR EXISTS (SELECT FROM winners)
+     OR (SELECT array_agg(id ORDER BY id) FROM cards)
+        IS DISTINCT FROM ARRAY(SELECT generate_series(1, 54)) THEN
+    RAISE EXCEPTION 'Los conteos quedaron fuera de lo esperado';
+  END IF;
+END $$;
 COMMIT;
 ```
 
-*(Si alguna verificación falla dentro de la transacción, ejecutar `ROLLBACK;`.)*
+Conservar las 54 cartas y los valores de secuencia. Antes del `COMMIT`, cualquier error obliga a ejecutar `ROLLBACK` o cerrar la conexión y comprobar que se recuperaron los conteos iniciales.
 
----
+## Verificación y recuperación
 
-## 6. Invalidación de sesiones y estados locales anteriores
-
-- **Invalidación automática:** al crearse nuevos usuarios o tableros tras la limpieza, sus nuevos `User.session_token` y `Board.seed` invalidan automáticamente las cookies antiguas de navegadores previos.
-- **Invalidación global adicional (opcional):** rotar `SECRET_KEY` en el proveedor si se requiere invalidar de inmediato cualquier cookie firmada anterior.
-
----
-
-## 7. Verificación posterior y healthcheck
-
-1. Repetir la consulta de conteos de las 7 tablas y confirmar:
-   - `cards = 54`
-   - `users = 0`, `games = 0`, `boards = 0`, `board_cards = 0`, `called_cards = 0`, `winners = 0`.
-2. Verificar el endpoint público de salud:
-   ```bash
-   curl -fsS https://<dominio-produccion>/health
-   ```
-   Debe responder HTTP `200` con `{"database":"ok","status":"ok"}`.
+- Después del `COMMIT`, repetir los conteos, comprobar las cartas y secuencias, y ejecutar `verify-db --require-cards`. Los tokens de usuario y tablero nuevos invalidan las cookies de los registros eliminados. El UUID público del tablero aísla las marcas de `localStorage` aunque se reutilicen el código y los IDs numéricos.
+- Arrancar el digest autorizado y comprobar su identidad, `/health` y el flujo de negocio. Si falla el arranque de la aplicación con la base limpia y verificada, mantener el tráfico cerrado y usar el objetivo `recovery` del mismo commit, sin pre-deploy de escritura. Si su verificación inicial rechaza el esquema o el catálogo, mantener el mantenimiento. Reabrir tráfico y reanudar el CD solo tras registrar las comprobaciones. [Estrategia de recuperación](DATABASE_AUDIT.md#artefacto-de-recuperación)
+- Si falla una comprobación de datos después del `COMMIT`, mantener cerradas las escrituras. Un revert de código conserva la limpieza. Para deshacerla, restaurar el respaldo verificado en un destino aislado autorizado y reconciliar las escrituras posteriores. Si la copia tiene esquema anterior, migrarla y cargar las cartas en aislamiento. Renovar la firma de sesiones antes de reabrir porque la copia puede recuperar tokens antiguos. Verificar que las sesiones previas caducaron y arrancar únicamente un artefacto protegido.

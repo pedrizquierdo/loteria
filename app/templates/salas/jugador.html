@@ -12,6 +12,7 @@
   data-claim-url="{{ url_for('game.cantar_loteria', code=sala.code) }}"
   data-img-base="{{ url_for('static', filename='images/cartas/') }}"
   data-join-url="{{ url_for('salas.unirse', code=sala.code) }}" data-board-id="{{ tablero.id }}"
+  data-board-instance="{{ tablero.public_id }}"
   data-player="{{ jugador }}" data-status="{{ sala.status }}">
   <article class="card player-header-card">
     <div class="player-header-top">

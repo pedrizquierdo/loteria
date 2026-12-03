@@ -550,8 +550,8 @@ def test_cuenta_con_contrasena_real_no_puede_suplantarse_en_salas(app):
 
     # Un intruso sin sesión no puede robar el tablero de Ana escribiendo su nombre.
     resp_robar = unirse_web(app.test_client(), codigo, username="ana_segura")
-    assert resp_robar.status_code == 401
-    assert "/auth/login" in resp_robar.get_data(as_text=True)
+    assert resp_robar.status_code == 409
+    assert "ya está en uso" in resp_robar.get_data(as_text=True)
 
 
 def test_otro_navegador_con_el_mismo_nombre_de_invitado_no_recupera_el_tablero(app):
@@ -607,8 +607,8 @@ def test_alumno_no_puede_unirse_con_el_nombre_del_profesor(app):
 
     intruso = app.test_client()
     resp = unirse_web(intruso, codigo, username="Prof. Luis")
-    assert resp.status_code == 401
-    assert "inicia sesión" in resp.get_data(as_text=True).lower()
+    assert resp.status_code == 409
+    assert "ya está en uso" in resp.get_data(as_text=True)
     with app.app_context():
         assert db.session.query(Board).count() == 0
     with intruso.session_transaction() as sesion:

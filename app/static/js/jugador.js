@@ -17,7 +17,6 @@
   }
   var L = window.Loteria;
 
-  var codigo = raiz.getAttribute("data-game-code");
   var urlEstado = raiz.getAttribute("data-state-url");
   var urlClaim = raiz.getAttribute("data-claim-url");
   var urlUnirse = raiz.getAttribute("data-join-url");
@@ -138,7 +137,7 @@
 
   /* ---------- Marcas guardadas en el navegador ---------- */
 
-  var llave = "loteria:" + codigo + ":" + tableroId;
+  var llave = "loteria:tablero:" + raiz.getAttribute("data-board-instance");
 
   function leerGuardadas() {
     try {

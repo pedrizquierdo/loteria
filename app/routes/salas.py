@@ -3,23 +3,13 @@
 from flask import Blueprint, jsonify, redirect, render_template, request, session, url_for
 
 from app.auth import (
-    SESSION_GUEST_USERNAME,
-    SESSION_USER_ID,
-    SESSION_USER_TOKEN,
     es_anfitrion_de,
-    puede_usar_tablero,
-    recordar_sala_anfitrion,
     recordar_tablero_invitado,
-    salas_anfitrion_en_sesion,
-    tableros_invitado_en_sesion,
-    tableros_invitado_tokens,
+    tablero_de_sesion,
     usuario_actual,
-    usuario_o_invitado_actual,
 )
 from app.db import db
-from app.models import DIFICULTADES_VALIDAS, FIGURAS, MODOS, Board, BoardCard
-from sqlalchemy import select
-from sqlalchemy.orm import joinedload
+from app.models import DIFICULTADES_VALIDAS, FIGURAS, MODOS
 from app.salas import (
     DESCRIPCIONES_FIGURA,
     ETIQUETAS_DIFICULTAD,
@@ -28,7 +18,6 @@ from app.salas import (
     SalaError,
     buscar_sala,
     crear_sala,
-    obtener_tablero_jugador,
     resumen_sala,
     unirse_a_sala,
 )
@@ -56,38 +45,7 @@ def _opciones_creacion():
 
 
 def _tablero_propio(partida):
-    """Tablero del usuario/invitado actual en la sala, solo si esta sesión puede usarlo."""
-    usuario = usuario_o_invitado_actual()
-    if usuario is None:
-        return None
-    tablero = (
-        db.session.execute(
-            select(Board)
-            .options(
-                joinedload(Board.user),
-                joinedload(Board.cards).joinedload(BoardCard.card),
-            )
-            .where(Board.game_id == partida.id, Board.user_id == usuario.id)
-        )
-        .unique()
-        .scalar_one_or_none()
-    )
-    if tablero is None or not puede_usar_tablero(tablero):
-        return None
-    return tablero
-
-
-def _guardar_identidad_sala(usuario, usuario_sesion):
-    """Actualiza la sesión de sala sin mezclar un `user_id` de otra cuenta."""
-    if usuario_sesion is None or usuario_sesion.id != usuario.id:
-        session.pop(SESSION_USER_ID, None)
-        session.pop(SESSION_USER_TOKEN, None)
-    if usuario.is_guest:
-        session[SESSION_GUEST_USERNAME] = usuario.username
-    else:
-        session.pop(SESSION_GUEST_USERNAME, None)
-    session["username"] = usuario.nombre_visible
-    session["role"] = usuario.role
+    return tablero_de_sesion(partida, usuario_actual(), cargar_cartas=True)
 
 
 @bp.route("/crear", methods=["GET", "POST"])
@@ -134,7 +92,7 @@ def crear():
         "difficulty": request.form.get("difficulty", "normal"),
     }
     try:
-        partida, profesor = crear_sala(
+        partida, _profesor = crear_sala(
             figure=valores["figure"],
             difficulty=valores["difficulty"],
             mode=valores["mode"],
@@ -153,8 +111,6 @@ def crear():
             err.status,
         )
 
-    _guardar_identidad_sala(profesor, usuario_sesion)
-    recordar_sala_anfitrion(partida.id)
     return redirect(url_for("salas.ver_sala", code=partida.code))
 
 
@@ -199,8 +155,6 @@ def unirse():
             codigo_crudo,
             nombre_crudo,
             usuario_autenticado=usuario_sesion,
-            tableros_invitado=tableros_invitado_en_sesion(),
-            tableros_tokens=tableros_invitado_tokens(),
         )
     except SalaError as err:
         db.session.rollback()
@@ -218,9 +172,10 @@ def unirse():
             err.status,
         )
 
-    _guardar_identidad_sala(jugador, usuario_sesion)
-    if jugador.is_guest or usuario_sesion is None:
-        recordar_tablero_invitado(tablero.id, tablero.seed)
+    if jugador.is_guest:
+        recordar_tablero_invitado(partida, tablero)
+        session["username"] = jugador.nombre_visible
+        session["role"] = "jugador"
     return redirect(url_for("salas.vista_jugador", code=partida.code))
 
 

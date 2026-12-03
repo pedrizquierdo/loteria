@@ -1,9 +1,11 @@
 """Pruebas obligatorias de integridad, identidad y concurrencia (LOTERIA-DB-HOTFIX-01)."""
 
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 from sqlalchemy import inspect, text
+from werkzeug.security import generate_password_hash
 
 from app import create_app
 from app.cli import migrar_esquema
@@ -66,7 +68,70 @@ def test_05_intento_suplantacion_cuenta_registrada(app):
 
     impostor = app.test_client()
     r = impostor.post("/salas/unirse", data={"code": code, "username": "  maria   perez "})
-    assert r.status_code == 401
+    assert r.status_code == 302
+    assert impostor.get("/api/auth/me").status_code == 401
+    assert alumno.post(f"/api/games/{code}/join").status_code == 409
+    with app.app_context():
+        tablero = db.session.query(Board).one()
+        assert tablero.user.is_guest and tablero.user.display_name == "maria perez"
+        assert tablero.user.username != "Maria Perez"
+
+
+def test_cuentas_historicas_exactas_y_nombre_canonico_reservado(app):
+    with app.app_context():
+        # Reproduce dos cuentas preservadas por el relleno histórico.
+        db.session.execute(text("ALTER TABLE users DISABLE TRIGGER loteria_users_identity"))
+        db.session.execute(text("""
+            INSERT INTO users (username, canonical_username, password_hash, role, created_at)
+            VALUES ('María  Sol', 'maría sol', :primera, 'profesor', now()),
+                   ('maría sol', NULL, :segunda, 'jugador', now()),
+                   ('Espacio  Interno', 'espacio interno', :primera, 'jugador', now())
+        """), {"primera": generate_password_hash(PASS), "segunda": generate_password_hash(PASS + "2")})
+        db.session.execute(text("ALTER TABLE users ENABLE TRIGGER loteria_users_identity"))
+        db.session.commit()
+    c = app.test_client()
+    for nombre, clave, rol in (
+        ("María  Sol", PASS, "profesor"),
+        ("maría sol", PASS + "2", "jugador"),
+        ("ESPACIO Interno", PASS, "jugador"),
+    ):
+        r = c.post("/api/auth/login", json={"username": nombre, "password": clave})
+        assert r.status_code == 200 and r.get_json()["user"]["role"] == rol
+    assert c.post("/api/auth/login", json={"username": "MARÍA SOL", "password": PASS}).status_code == 409
+    assert c.post("/api/auth/register", json={"username": "  MARÍA\u00a0SOL ", "password": PASS}).status_code == 409
+
+
+def test_registro_concurrente_de_variantes_de_la_misma_cuenta(app):
+    barrera = Barrier(3)
+
+    def registrar(nombre):
+        c = app.test_client()
+        barrera.wait(timeout=10)
+        return c.post("/api/auth/register", json={"username": nombre, "password": PASS}).status_code
+
+    with ThreadPoolExecutor(3) as pool:
+        resultados = list(pool.map(registrar, ("Misma Cuenta", "misma\u2007cuenta", " MISMA   CUENTA ")))
+    assert sorted(resultados) == [201, 409, 409]
+    with app.app_context():
+        assert db.session.query(User).filter_by(canonical_username="misma cuenta").count() == 1
+
+
+def test_sesion_invitado_acotada_y_tokens_fuera_del_frontend(app):
+    profe = app.test_client()
+    _reg(profe, "ProfeLímite", role="profesor")
+    invitado = app.test_client()
+    codigos = []
+    for _ in range(21):
+        codigo = profe.post("/api/games", json={"figure": "fila", "mode": "manual"}).get_json()["code"]
+        codigos.append(codigo)
+        entrada = invitado.post("/salas/unirse", data={"code": codigo, "username": "Apodo"})
+        assert entrada.status_code == 302
+        assert len(entrada.headers["Set-Cookie"]) < 4093
+
+    assert invitado.get(f"/salas/{codigos[0]}/jugador").status_code == 302
+    assert invitado.get(f"/salas/{codigos[1]}/jugador").status_code == 200
+    ultima = invitado.get(f"/salas/{codigos[-1]}/jugador")
+    assert ultima.status_code == 200 and b"data-board-instance" in ultima.data
 
 
 def test_06_07_08_autorizacion_creacion_y_control_de_salas(app):
@@ -122,6 +187,13 @@ def test_09_10_11_12_invitados_homonimos_reconexion_y_apropiacion(app):
     assert intruso.get(f"/salas/{c1}/jugador").status_code == 302
     assert intruso.post(f"/api/games/{c1}/claim", json={"marcadas": [1, 2, 3, 4]}).status_code == 401
 
+    # Un alta posterior con el mismo apodo deja intactos ambos accesos.
+    assert a1.post("/salas/unirse", data={"code": c2, "username": "Otra Sofía"}).status_code == 302
+    _reg(app.test_client(), "Sofía")
+    for codigo in (c1, c2):
+        assert a1.get(f"/salas/{codigo}/jugador").status_code == 200
+    assert a1.post("/salas/unirse", data={"code": c1, "username": "Sofía"}).status_code == 302
+
 
 def test_13_14_reinicio_servidor_y_cookies_antiguas_tras_limpieza(app):
     # 13. Reinicio de app (nueva instancia create_app) conserva datos
@@ -142,6 +214,7 @@ def test_13_14_reinicio_servidor_y_cookies_antiguas_tras_limpieza(app):
     with app.app_context():
         old_prof_id = db.session.query(User).filter_by(username="ProfePersiste").one().id
         old_board_id = db.session.query(Board).one().id
+        old_public_id = db.session.query(Board).one().public_id
         db.session.execute(text("TRUNCATE users, games, boards, board_cards, called_cards, winners RESTART IDENTITY CASCADE"))
         db.session.commit()
 
@@ -150,10 +223,19 @@ def test_13_14_reinicio_servidor_y_cookies_antiguas_tras_limpieza(app):
     u_nuevo = _reg(nuevo_profe, "OtroProfe", role="profesor")
     assert u_nuevo["id"] == old_prof_id
     c_nuevo = nuevo_profe.post("/api/games", json={"figure": "fila", "mode": "manual"}).get_json()["code"]
+    with app.app_context():
+        db.session.query(Game).filter_by(code=c_nuevo).update({"code": code})
+        db.session.commit()
+    c_nuevo = code
     nuevo_inv = app.test_client()
     assert nuevo_inv.post("/salas/unirse", data={"code": c_nuevo, "username": "OtroInv"}).status_code == 302
     with app.app_context():
-        assert db.session.query(Board).one().id == old_board_id
+        tablero = db.session.query(Board).one()
+        assert tablero.id == old_board_id
+        assert tablero.public_id != old_public_id
+        html = nuevo_inv.get(f"/salas/{c_nuevo}/jugador").get_data(as_text=True)
+        assert str(tablero.public_id) in html
+        assert str(tablero.guest_token) not in html and tablero.guest_token.hex not in html
 
     # Las cookies antiguas NO deben dar acceso a los nuevos registros
     assert profe.get("/api/auth/me").status_code == 401
@@ -210,7 +292,7 @@ def test_17_20_partida_completa_e_integridad_ranking(app):
 
     # Invitado "Luis" gana en c1 y otro invitado "Luis" gana en c2
     inv1 = app.test_client()
-    inv2 = app.test_client()
+    inv2 = inv1
     assert inv1.post("/salas/unirse", data={"code": c1, "username": "Luis"}).status_code == 302
     assert inv2.post("/salas/unirse", data={"code": c2, "username": "Luis"}).status_code == 302
 
@@ -228,6 +310,8 @@ def test_17_20_partida_completa_e_integridad_ranking(app):
             ids = [bc.card_id for bc in b.cards]
         r_claim = inv_cli.post(f"/api/games/{code}/claim", json={"marcadas": ids})
         assert r_claim.status_code == 200 and r_claim.get_json()["valid"] is True
+        assert r_claim.get_json()["winner"]["username"] == "Luis"
+        assert inv_cli.get(f"/api/games/{code}/state").get_json()["winner"]["username"] == "Luis"
 
     # 17. Ranking mantiene 2 entradas separadas (1 win cada una), nunca 2 wins fusionados
     ranking = app.test_client().get("/api/ranking").get_json()["ranking"]

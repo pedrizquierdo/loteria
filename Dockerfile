@@ -42,7 +42,7 @@ EXPOSE 5000
 CMD ["python", "run.py"]
 
 
-FROM base AS prod
+FROM base AS runtime
 
 ENV APP_ENV=production \
     PORT=5000 \
@@ -51,7 +51,11 @@ ENV APP_ENV=production \
 
 COPY --from=verificado /app /app
 
-RUN useradd --create-home --uid 1000 appuser && chown -R appuser:appuser /app
+RUN useradd --create-home --uid 1000 appuser && chown -R appuser:appuser /app \
+    && printf '%s\n' '#!/bin/sh' \
+        'exec gunicorn --bind 0.0.0.0:${PORT:-5000} --workers ${GUNICORN_WORKERS:-2} --threads ${GUNICORN_THREADS:-4} --worker-class gthread --access-logfile - --error-logfile - --graceful-timeout 30 --timeout 60 run:app' \
+        > /usr/local/bin/loteria-serve \
+    && chmod 755 /usr/local/bin/loteria-serve
 USER appuser
 
 EXPOSE 5000
@@ -59,4 +63,10 @@ EXPOSE 5000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\", 5000)}/health', timeout=3)"
 
-CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-5000} --workers ${GUNICORN_WORKERS:-2} --threads ${GUNICORN_THREADS:-4} --worker-class gthread --access-logfile - --error-logfile - --graceful-timeout 30 --timeout 60 run:app"]
+CMD ["/usr/local/bin/loteria-serve"]
+
+FROM runtime AS recovery
+ENTRYPOINT ["sh", "-ec", "flask --app run verify-db --require-cards; exec \"$@\"", "--"]
+CMD ["/usr/local/bin/loteria-serve"]
+
+FROM runtime AS prod
