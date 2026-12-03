@@ -281,9 +281,8 @@ def test_unirse_dos_veces_devuelve_el_mismo_tablero_sin_duplicar(app):
         id_1 = tablero_1.id
         cartas_1 = [c.card_id for c in tablero_1.cards]
 
-    # Vuelve a enviar el formulario desde otro navegador/sesión con el mismo nombre.
-    otro_navegador = app.test_client()
-    resp = unirse_web(otro_navegador, codigo, username="Ana")
+    # Vuelve a enviar el formulario desde el mismo navegador con el mismo nombre.
+    resp = unirse_web(cliente_ana, codigo, username="Ana")
     assert resp.status_code == 302
 
     with app.app_context():
@@ -375,8 +374,8 @@ def test_unirse_en_partida_terminada_solo_permite_a_quien_ya_tenia_tablero(app):
     with app.app_context():
         assert db.session.query(User).filter_by(username="Tarde").count() == 0
 
-    # Ana sí puede volver a entrar para consultar su tablero.
-    resp_ana = unirse_web(app.test_client(), codigo, username="Ana")
+    # Ana sí puede volver a entrar (desde su celular) para consultar su tablero.
+    resp_ana = unirse_web(cliente_ana, codigo, username="Ana")
     assert resp_ana.status_code == 302
 
 
@@ -527,6 +526,84 @@ def test_cuenta_con_contrasena_real_no_puede_suplantarse_en_salas(app):
     resp_robar = unirse_web(app.test_client(), codigo, username="ana_segura")
     assert resp_robar.status_code == 401
     assert "/auth/login" in resp_robar.get_data(as_text=True)
+
+
+def test_otro_navegador_con_el_mismo_nombre_de_invitado_no_recupera_el_tablero(app):
+    cliente_profe = app.test_client()
+    codigo, _ = crear_sala_web(cliente_profe)
+
+    cliente_ana = app.test_client()
+    assert unirse_web(cliente_ana, codigo, username="Ana").status_code == 302
+
+    # Otro celular escribe el mismo nombre: no recibe el tablero de Ana.
+    intruso = app.test_client()
+    resp = unirse_web(intruso, codigo, username="Ana")
+    assert resp.status_code == 409
+    assert "ya está en uso" in resp.get_data(as_text=True)
+    with app.app_context():
+        assert db.session.query(Board).count() == 1
+
+    # Aunque su sesión diga "Ana", no ve el tablero ni la sala como jugador.
+    with intruso.session_transaction() as sesion:
+        sesion["username"] = "Ana"
+        sesion["role"] = "jugador"
+    resp_vista = intruso.get(f"/salas/{codigo}/jugador")
+    assert resp_vista.status_code == 302
+    assert resp_vista.headers["Location"].endswith(f"/salas/unirse?code={codigo}")
+    resp_sala = intruso.get(f"/salas/{codigo}")
+    assert resp_sala.headers["Location"].endswith(f"/salas/unirse?code={codigo}")
+
+    # Ana, desde su celular, sigue entrando a su tablero sin problema.
+    assert cliente_ana.get(f"/salas/{codigo}/jugador").status_code == 200
+
+
+def test_otro_navegador_con_el_nombre_del_profesor_no_ve_su_lobby(app):
+    cliente_profe = app.test_client()
+    codigo, _ = crear_sala_web(cliente_profe, username="Prof. Luis")
+
+    intruso = app.test_client()
+    with intruso.session_transaction() as sesion:
+        sesion["username"] = "Prof. Luis"
+        sesion["role"] = "profesor"
+    resp = intruso.get(f"/salas/{codigo}")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith(f"/salas/unirse?code={codigo}")
+
+    # El profesor, desde su navegador, sigue viendo su lobby.
+    resp_profe = cliente_profe.get(f"/salas/{codigo}")
+    assert resp_profe.status_code == 200
+    assert codigo in resp_profe.get_data(as_text=True)
+
+
+def test_alumno_no_puede_unirse_con_el_nombre_del_profesor(app):
+    cliente_profe = app.test_client()
+    codigo, _ = crear_sala_web(cliente_profe, username="Prof. Luis")
+
+    intruso = app.test_client()
+    resp = unirse_web(intruso, codigo, username="Prof. Luis")
+    assert resp.status_code == 409
+    assert "lo usa un profesor" in resp.get_data(as_text=True)
+    with app.app_context():
+        assert db.session.query(Board).count() == 0
+    with intruso.session_transaction() as sesion:
+        assert sesion.get("role") != "profesor"
+
+
+def test_nombre_de_profesor_sin_cuenta_solo_crea_salas_desde_su_navegador(app):
+    cliente_profe = app.test_client()
+    crear_sala_web(cliente_profe, username="Prof. Luis")
+
+    # Otro navegador no puede crear salas a nombre de ese profesor.
+    intruso = app.test_client()
+    resp = intruso.post("/salas/crear", data={"username": "Prof. Luis"})
+    assert resp.status_code == 409
+    assert "ya está en uso" in resp.get_data(as_text=True)
+
+    # El profesor, desde su navegador, sí puede crear otra sala.
+    codigo_2, _ = crear_sala_web(cliente_profe, username="Prof. Luis")
+    assert cliente_profe.get(f"/salas/{codigo_2}").status_code == 200
+    with app.app_context():
+        assert db.session.query(Game).count() == 2
 
 
 def test_nombre_con_html_se_escapa_en_vistas(app):

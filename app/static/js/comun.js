@@ -26,7 +26,32 @@
         );
     }
 
-    // Consulta periódica de /state
+    /* ---------- Respuestas de /state que llegan tarde ---------- */
+
+    // Una consulta lanzada antes de la victoria puede responder DESPUÉS de que
+    // la pantalla ya mostró al ganador, y devolver "en juego, sin ganador". Este
+    // filtro las descarta: una vez que la partida se vio terminada, solo se
+    // aceptan estados terminados, y el número de cartas cantadas nunca baja.
+    function filtroDeEstados() {
+        var maxCantadas = -1;
+        var cerrada = false;
+        return function esObsoleto(datos) {
+            var cantadas = (datos.called_cards || []).length;
+            if (cerrada && datos.status !== "terminada") {
+                return true;
+            }
+            if (cantadas < maxCantadas) {
+                return true;
+            }
+            maxCantadas = cantadas;
+            if (datos.status === "terminada" || datos.winner) {
+                cerrada = true;
+            }
+            return false;
+        };
+    }
+
+    /* ---------- Consulta periódica de /state ---------- */
 
     function pollear(opciones) {
         var intervalo = opciones.intervalo || 1500;
@@ -48,7 +73,7 @@
                 return;
             }
             if (document.hidden && !opciones.siempre) {
-                // Pestaña oculta, al volver se consulta
+                // Pestaña oculta: no gastamos red; al volver se consulta de inmediato.
                 programar(intervalo);
                 return;
             }
@@ -85,7 +110,7 @@
                         espera = intervalo;
                         opciones.onDatos(res.datos);
                     } else {
-                        // 404
+                        // 404 y similares no se arreglan solos: avisamos y seguimos con calma.
                         espera = Math.min(espera * 2, intervaloMax);
                         if (opciones.onError) {
                             opciones.onError(res.status || 0, res.datos);
@@ -129,7 +154,7 @@
         };
     }
 
-    // Confetti xd
+    /* ---------- Confeti ---------- */
 
     var COLORES = ["#c6362b", "#e5a00d", "#0e7c7b", "#2d4a8a", "#ffffff", "#f06a8d"];
 
@@ -176,7 +201,7 @@
         function rafaga(cantidad) {
             var fuerza = Math.max(10, Math.min(ancho, alto) / 42);
             for (var i = 0; i < cantidad; i++) {
-                // aqui para que salga de dos lados
+                // Dos cañones, uno por esquina inferior, como en un festejo.
                 particulas.push(nueva(i % 2 ? 0 : ancho, alto, fuerza * 1.5));
             }
         }
@@ -248,6 +273,7 @@
         ESTADOS: ESTADOS,
         urlCarta: urlCarta,
         pollear: pollear,
+        filtroDeEstados: filtroDeEstados,
         confeti: confeti,
         reducirMovimiento: reducirMovimiento,
     };

@@ -1,4 +1,4 @@
-/* Tablero del alumno en el celular
+/* Tablero del alumno en el celular (SCRUM-19).
  *
  * - Marcar / desmarcar cartas con el dedo (las marcas se guardan en el
  *   navegador para sobrevivir a una recarga).
@@ -102,10 +102,25 @@
       .then(function (resp) {
         return resp.json().then(
           function (d) {
-            return { status: resp.status, ok: resp.ok, d: d };
+            // `jsonValido` distingue un objeto JSON real de cualquier otra cosa
+            // (null, un número, una lista): quien llama no debe adivinar.
+            var esObjeto = d !== null && typeof d === "object" && !Array.isArray(d);
+            return { status: resp.status, ok: resp.ok, d: esObjeto ? d : {}, jsonValido: esObjeto };
           },
-          function () {
-            return { status: resp.status, ok: resp.ok, d: {} };
+          function (err) {
+            // Si el corte llegó mientras se leía el cuerpo, NO es un cuerpo
+            // vacío: el servidor pudo haber registrado la victoria. Se propaga
+            // el AbortError para que quien llama consulte el estado real.
+            if (err && err.name === "AbortError") {
+              throw err;
+            }
+            if (control && control.signal.aborted) {
+              var errCorte = new Error("Tiempo de espera agotado");
+              errCorte.name = "AbortError";
+              throw errCorte;
+            }
+            // Cuerpo que no es JSON (p. ej. una página de error de un proxy).
+            return { status: resp.status, ok: resp.ok, d: {}, jsonValido: false };
           }
         );
       })
@@ -393,7 +408,7 @@
       TIEMPO_RECLAMO_MS
     )
       .then(function (res) {
-        if (res.ok) {
+        if (res.ok && res.jsonValido) {
           renderEstado(res.d);
         }
         var fuera = casillas.filter(function (c) {
@@ -452,12 +467,23 @@
           }
           return;
         }
-        if (res.d.valid) {
+        // Un 200 cuyo cuerpo no trae `valid` booleano NO es un rechazo: no se
+        // sabe qué decidió el servidor (pudo registrar la victoria). Se avisa
+        // del error de comunicación y se consulta el estado real.
+        if (!res.jsonValido || typeof res.d.valid !== "boolean") {
+          aviso("Respuesta inesperada del servidor. Revisando si tu Lotería quedó registrada…");
+          if (poller) {
+            poller.ahora();
+          }
+          return;
+        }
+        if (res.d.valid === true) {
           victoriaMostrada = true;
           renderEstado(res.d);
+          var ganador = res.d.winner || {};
           mostrarVictoria({
             titulo: "¡Lotería!",
-            texto: "¡Ganaste con " + (L.FIGURAS[res.d.winner.figure] || "").toLowerCase() + "!",
+            texto: "¡Ganaste con " + (L.FIGURAS[ganador.figure] || "").toLowerCase() + "!",
             icono: "🎉",
             confeti: true,
           });
