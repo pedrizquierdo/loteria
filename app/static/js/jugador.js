@@ -102,7 +102,10 @@
       .then(function (resp) {
         return resp.json().then(
           function (d) {
-            return { status: resp.status, ok: resp.ok, d: d };
+            // `jsonValido` distingue un objeto JSON real de cualquier otra cosa
+            // (null, un número, una lista): quien llama no debe adivinar.
+            var esObjeto = d !== null && typeof d === "object" && !Array.isArray(d);
+            return { status: resp.status, ok: resp.ok, d: esObjeto ? d : {}, jsonValido: esObjeto };
           },
           function (err) {
             // Si el corte llegó mientras se leía el cuerpo, NO es un cuerpo
@@ -116,7 +119,8 @@
               errCorte.name = "AbortError";
               throw errCorte;
             }
-            return { status: resp.status, ok: resp.ok, d: {} };
+            // Cuerpo que no es JSON (p. ej. una página de error de un proxy).
+            return { status: resp.status, ok: resp.ok, d: {}, jsonValido: false };
           }
         );
       })
@@ -404,7 +408,7 @@
       TIEMPO_RECLAMO_MS
     )
       .then(function (res) {
-        if (res.ok) {
+        if (res.ok && res.jsonValido) {
           renderEstado(res.d);
         }
         var fuera = casillas.filter(function (c) {
@@ -463,12 +467,23 @@
           }
           return;
         }
-        if (res.d.valid) {
+        // Un 200 cuyo cuerpo no trae `valid` booleano NO es un rechazo: no se
+        // sabe qué decidió el servidor (pudo registrar la victoria). Se avisa
+        // del error de comunicación y se consulta el estado real.
+        if (!res.jsonValido || typeof res.d.valid !== "boolean") {
+          aviso("Respuesta inesperada del servidor. Revisando si tu Lotería quedó registrada…");
+          if (poller) {
+            poller.ahora();
+          }
+          return;
+        }
+        if (res.d.valid === true) {
           victoriaMostrada = true;
           renderEstado(res.d);
+          var ganador = res.d.winner || {};
           mostrarVictoria({
             titulo: "¡Lotería!",
-            texto: "¡Ganaste con " + (L.FIGURAS[res.d.winner.figure] || "").toLowerCase() + "!",
+            texto: "¡Ganaste con " + (L.FIGURAS[ganador.figure] || "").toLowerCase() + "!",
             icono: "🎉",
             confeti: true,
           });
