@@ -1,6 +1,7 @@
 """Pruebas focalizadas con mocks para el guardián de despliegue CD en Railway."""
 
 import importlib.util
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +18,9 @@ DeployError = railway_cd.DeployError
 
 def test_despliegue_correcto_correlaciona_fija_id_y_valida_health():
     marker = railway_cd.build_deploy_marker("abc123", "999", "1")
-    direct_id = railway_cd.parse_railway_up_output('{"type":"build"}\n{"deploymentId":"dep-new-1"}\n')
+    direct_id = railway_cd.parse_railway_up_output(
+        '{"type":"build"}\n{"deploymentId":"dep-new-1","logsUrl":"https://railway.com/logs"}\n'
+    )
     assert direct_id == "dep-new-1"
 
     deployments = [
@@ -51,14 +54,60 @@ def test_despliegue_correcto_correlaciona_fija_id_y_valida_health():
     assert health == {"status": "ok", "database": "ok"}
 
 
+def test_id_directo_nuevo_con_meta_null_o_ausente_es_aceptado():
+    marker = railway_cd.build_deploy_marker("abc123", "999", "1")
+    # Caso real Railway CLI 5.75.0: meta=None
+    assert (
+        railway_cd.resolve_target_deployment_id(
+            "bd707af4-a6d4-4fba-8c12-bcd3c882fe7e",
+            [
+                {"id": "dep-old-0", "status": "SUCCESS", "meta": None},
+                {"id": "bd707af4-a6d4-4fba-8c12-bcd3c882fe7e", "status": "BUILDING", "meta": None},
+            ],
+            marker,
+            before_ids={"dep-old-0"},
+        )
+        == "bd707af4-a6d4-4fba-8c12-bcd3c882fe7e"
+    )
+    # Caso meta ausente
+    assert (
+        railway_cd.resolve_target_deployment_id(
+            "dep-new-2",
+            [{"id": "dep-new-2", "status": "BUILDING"}],
+            marker,
+            before_ids={"dep-old-0"},
+        )
+        == "dep-new-2"
+    )
+
+
+def test_id_generico_sin_deployment_id_rechazado_en_parse():
+    assert railway_cd.parse_railway_up_output('{"id":"dep-generic-1"}\n') is None
+    with pytest.raises(DeployError, match="múltiples"):
+        railway_cd.parse_railway_up_output('{"deploymentId":"dep-1"}\n{"deploymentId":"dep-2"}\n')
+
+
 def test_id_todavia_no_visible_no_se_acepta_prematuramente():
     marker = railway_cd.build_deploy_marker("abc123", "999", "1")
     assert (
         railway_cd.resolve_target_deployment_id(
             "dep-new-1",
-            [{"id": "dep-old-0", "status": "SUCCESS", "meta": {"commitMessage": "gh-cd:old:run-1-attempt-1"}}],
+            [{"id": "dep-old-0", "status": "SUCCESS", "meta": None}],
             marker,
             before_ids={"dep-old-0"},
+        )
+        is None
+    )
+
+
+def test_ausencia_de_id_y_marcador_no_selecciona_mas_reciente():
+    marker = railway_cd.build_deploy_marker("abc123", "999", "1")
+    assert (
+        railway_cd.resolve_target_deployment_id(
+            None,
+            [{"id": "dep-latest-uncorrelated", "status": "SUCCESS", "meta": None}],
+            marker,
+            before_ids=set(),
         )
         is None
     )
@@ -86,9 +135,9 @@ def test_despliegue_historico_rechazado():
         )
 
 
-def test_despliegue_ajeno_sin_marcador_rechazado():
+def test_marcador_contrario_con_id_directo_rechazado():
     marker = railway_cd.build_deploy_marker("abc123", "999", "1")
-    with pytest.raises(DeployError, match="ajeno o sin marcador exacto"):
+    with pytest.raises(DeployError, match="marcador contrario"):
         railway_cd.resolve_target_deployment_id(
             "dep-manual-1",
             [{"id": "dep-manual-1", "status": "BUILDING", "meta": {"commitMessage": "manual dashboard deploy"}}],
@@ -97,10 +146,23 @@ def test_despliegue_ajeno_sin_marcador_rechazado():
         )
 
 
+def test_otro_id_con_marcador_exacto_rechazado():
+    marker = railway_cd.build_deploy_marker("abc123", "999", "1")
+    with pytest.raises(DeployError, match="ID contradictorio"):
+        railway_cd.resolve_target_deployment_id(
+            "dep-direct-1",
+            [
+                {"id": "dep-direct-1", "status": "BUILDING", "meta": None},
+                {"id": "dep-other-2", "status": "BUILDING", "meta": {"commitMessage": marker}},
+            ],
+            marker,
+            before_ids=set(),
+        )
+
+
 def test_coincidencia_parcial_entre_intentos_1_y_10_rechazada():
     marker_attempt_1 = railway_cd.build_deploy_marker("abc123", "999", "1")
     marker_attempt_10 = railway_cd.build_deploy_marker("abc123", "999", "10")
-    # Attempt 1 NO debe correlacionar con attempt 10 (ni por subcadena)
     assert (
         railway_cd.resolve_target_deployment_id(
             None,
@@ -110,7 +172,7 @@ def test_coincidencia_parcial_entre_intentos_1_y_10_rechazada():
         )
         is None
     )
-    with pytest.raises(DeployError, match="ajeno o sin marcador exacto"):
+    with pytest.raises(DeployError, match="marcador contrario"):
         railway_cd.resolve_target_deployment_id(
             "dep-10",
             [{"id": "dep-10", "status": "BUILDING", "meta": {"commitMessage": marker_attempt_10}}],
@@ -119,11 +181,19 @@ def test_coincidencia_parcial_entre_intentos_1_y_10_rechazada():
         )
 
 
-def test_id_ambiguo_rechazado():
-    with pytest.raises(DeployError, match="múltiples"):
-        railway_cd.parse_railway_up_output('{"id":"dep-1"}\n{"id":"dep-2"}\n')
-
+def test_ids_duplicados_y_ambiguos_rechazados():
     marker = railway_cd.build_deploy_marker("abc123", "999", "1")
+    with pytest.raises(DeployError, match="ID ambiguo"):
+        railway_cd.resolve_target_deployment_id(
+            "dep-dup-1",
+            [
+                {"id": "dep-dup-1", "status": "BUILDING", "meta": None},
+                {"id": "dep-dup-1", "status": "BUILDING", "meta": None},
+            ],
+            marker,
+            before_ids=set(),
+        )
+
     with pytest.raises(DeployError, match="ID ambiguo"):
         railway_cd.resolve_target_deployment_id(
             None,
@@ -166,7 +236,6 @@ def test_healthcheck_de_version_anterior_rechazado_incluso_tras_success():
             fetch_fn=lambda _u: (200, {"X-Deployment-Id": "dep-new-1"}, '{"status":"ok","database":"ok"}'),
         )
 
-    # Incluso cuando el nuevo despliegue reportó SUCCESS, un 200 saludable con ID anterior se rechaza
     with pytest.raises(DeployError, match="no confirmó el despliegue dep-new-1"):
         railway_cd.verify_https_health(
             "https://loteria-production-21fd2f4c.up.railway.app/health",
@@ -218,12 +287,83 @@ def test_timeout_en_polling_y_en_healthcheck():
         )
 
 
+def test_flujo_main_realista_up_con_deployment_id_y_listado_meta_null(monkeypatch):
+    sha = "88c9f08e295fd670e116008a634849964c469c22"
+    new_id = "bd707af4-a6d4-4fba-8c12-bcd3c882fe7e"
+    old_id = "11111111-1111-1111-1111-111111111111"
+
+    monkeypatch.setenv("RAILWAY_TOKEN", "dummy-token-for-unit-test")
+    monkeypatch.setenv("TESTED_SHA", sha)
+    monkeypatch.setenv("GITHUB_RUN_ID", "47047169931")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("RAILWAY_SERVICE", "loteria")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
+    monkeypatch.setenv("RAILWAY_PROJECT_ID", "proj-abc")
+    monkeypatch.setenv("HEALTH_URL", "https://loteria-production-21fd2f4c.up.railway.app/health")
+
+    list_calls = 0
+
+    def fake_subprocess_run(cmd, **_kwargs):
+        nonlocal list_calls
+        if cmd[:2] == ["git", "ls-remote"]:
+            return SimpleNamespace(returncode=0, stdout=f"{sha}\trefs/heads/main\n")
+        if cmd[:3] == ["railway", "deployment", "list"]:
+            list_calls += 1
+            if list_calls == 1:
+                # before_deployments
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps([{"id": old_id, "status": "SUCCESS", "meta": None}]),
+                )
+            if list_calls == 2:
+                # correlación inicial: meta=None como en Railway CLI 5.75.0 real
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps(
+                        [
+                            {"id": new_id, "status": "BUILDING", "meta": None},
+                            {"id": old_id, "status": "SUCCESS", "meta": None},
+                        ]
+                    ),
+                )
+            # polling de estado
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps(
+                    [
+                        {"id": new_id, "status": "SUCCESS", "meta": None},
+                        {"id": old_id, "status": "SUCCESS", "meta": None},
+                    ]
+                ),
+            )
+        if cmd[:2] == ["railway", "up"]:
+            assert "--detach" in cmd and "--json" in cmd and "--yes" in cmd
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps(
+                    {"deploymentId": new_id, "logsUrl": f"https://railway.com/deploy/{new_id}"}
+                )
+                + "\n",
+            )
+        raise AssertionError(f"Comando inesperado: {cmd}")
+
+    monkeypatch.setattr(railway_cd.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(railway_cd.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(
+        railway_cd,
+        "default_fetch_health",
+        lambda _u: (200, {"X-Deployment-Id": new_id}, '{"status":"ok","database":"ok"}'),
+    )
+
+    assert railway_cd.main() == 0
+    assert list_calls == 3
+
+
 def test_cd_requires_explicit_production_enable():
     workflow = (
         _SCRIPT_PATH.parent.parent / "workflows" / "deploy.yml"
     ).read_text(encoding="utf-8")
 
-    # Verify the complete job-level deployment condition.
     condition = workflow.split("    if: >-\n", 1)[1]
     condition = condition.split("\n    concurrency:", 1)[0]
 
