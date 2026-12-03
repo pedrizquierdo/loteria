@@ -104,7 +104,18 @@
           function (d) {
             return { status: resp.status, ok: resp.ok, d: d };
           },
-          function () {
+          function (err) {
+            // Si el corte llegó mientras se leía el cuerpo, NO es un cuerpo
+            // vacío: el servidor pudo haber registrado la victoria. Se propaga
+            // el AbortError para que quien llama consulte el estado real.
+            if (err && err.name === "AbortError") {
+              throw err;
+            }
+            if (control && control.signal.aborted) {
+              var errCorte = new Error("Tiempo de espera agotado");
+              errCorte.name = "AbortError";
+              throw errCorte;
+            }
             return { status: resp.status, ok: resp.ok, d: {} };
           }
         );

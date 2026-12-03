@@ -16,6 +16,13 @@ from app.errors import ApiError
 from app.models import ROLES, User
 
 SESSION_USER_ID = "user_id"
+# Ids de los tableros que obtuvo ESTE navegador entrando como invitado, y de
+# las salas que creó con un profesor sin cuenta. La sesión de Flask va
+# firmada, así que otro navegador no puede inventarla: escribir el mismo
+# nombre en otro celular no da el tablero ni el lobby de nadie.
+SESSION_TABLEROS_INVITADO = "tableros_invitado"
+SESSION_SALAS_ANFITRION = "salas_anfitrion"
+MAX_IDS_EN_SESION = 20
 MIN_LARGO_PASSWORD = 6
 MAX_LARGO_PASSWORD = 128
 MAX_LARGO_USERNAME = 80
@@ -189,6 +196,66 @@ def usuario_o_invitado_actual():
     if invitado is None or not invitado.password_hash.startswith("!"):
         return None
     return invitado
+
+
+def _ids_en_sesion(clave):
+    ids = session.get(clave)
+    if not isinstance(ids, list):
+        return frozenset()
+    return frozenset(i for i in ids if type(i) is int)
+
+
+def _recordar_id_en_sesion(clave, nuevo_id):
+    """Agrega `nuevo_id` a la lista `clave` de la sesión (solo los más recientes)."""
+    ids = [i for i in (session.get(clave) or []) if type(i) is int and i != nuevo_id]
+    ids.append(nuevo_id)
+    session[clave] = ids[-MAX_IDS_EN_SESION:]
+
+
+def tableros_invitado_en_sesion():
+    """Ids de tableros de invitado que pertenecen a este navegador."""
+    return _ids_en_sesion(SESSION_TABLEROS_INVITADO)
+
+
+def recordar_tablero_invitado(tablero_id):
+    """Vincula `tablero_id` a la sesión de este navegador."""
+    _recordar_id_en_sesion(SESSION_TABLEROS_INVITADO, tablero_id)
+
+
+def salas_anfitrion_en_sesion():
+    """Ids de las salas que creó este navegador con un profesor sin cuenta."""
+    return _ids_en_sesion(SESSION_SALAS_ANFITRION)
+
+
+def recordar_sala_anfitrion(partida_id):
+    """Vincula la sala `partida_id` al navegador del profesor que la creó."""
+    _recordar_id_en_sesion(SESSION_SALAS_ANFITRION, partida_id)
+
+
+def es_anfitrion_de(partida):
+    """¿La sesión actual es el profesor de `partida`?
+
+    Una cuenta autenticada lo es si es el `host_id`. Un profesor sin cuenta
+    (solo nombre) solo desde el navegador donde creó la sala: escribir su
+    nombre en otro navegador no da acceso al lobby.
+    """
+    usuario = usuario_actual()
+    if usuario is not None:
+        return partida.host_id == usuario.id
+    return partida.id in salas_anfitrion_en_sesion()
+
+
+def puede_usar_tablero(tablero):
+    """¿La sesión actual puede ver y reclamar con `tablero`?
+
+    Una cuenta autenticada usa los tableros de su `user_id`. Un invitado (solo
+    nombre) únicamente los que obtuvo desde este mismo navegador, para que otro
+    celular no se quede con un tablero ajeno escribiendo el mismo nombre.
+    """
+    usuario = usuario_actual()
+    if usuario is not None:
+        return tablero.user_id == usuario.id
+    return tablero.id in tableros_invitado_en_sesion()
 
 
 def require_player_o_invitado(vista):

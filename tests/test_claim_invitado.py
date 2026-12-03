@@ -132,3 +132,43 @@ def test_invitado_sin_tablero_en_la_partida_da_404(app):
     resp = reclamar(invitado, code_b, [])
 
     assert resp.status_code == 404
+
+def test_otro_navegador_con_el_nombre_del_invitado_no_puede_reclamar(app):
+    profe = registrar(app, "profe_invitados", "profesor")
+    code = partida_iniciada(profe)
+    invitada = entrar_como_invitado(app, code)
+    cantar_todo(profe, code)
+    fila = primera_fila(app, code)
+
+    # Otro celular con la sesión de "Invitada" (sin haber obtenido el tablero).
+    suplantador = app.test_client()
+    with suplantador.session_transaction() as sesion:
+        sesion["username"] = INVITADO
+        sesion["role"] = "jugador"
+
+    resp = reclamar(suplantador, code, fila)
+
+    assert resp.status_code == 404
+    estado = profe.get(f"/api/games/{code}/state").get_json()
+    assert estado["status"] == "en_juego"
+    assert estado["winner"] is None
+
+    # La invitada real, desde su navegador, sí gana.
+    resp_real = reclamar(invitada, code, fila)
+    assert resp_real.status_code == 200
+    assert resp_real.get_json()["valid"] is True
+
+
+def test_invitado_no_reclama_con_el_tablero_de_un_homonimo_en_otra_sala(app):
+    profe = registrar(app, "profe_invitados", "profesor")
+    code_a = partida_iniciada(profe)
+    code_b = partida_iniciada(profe)
+    invitada_a = entrar_como_invitado(app, code_a)
+    # Otra persona, en otro celular, usa el mismo nombre en la sala B.
+    entrar_como_invitado(app, code_b)
+    cantar_todo(profe, code_b)
+
+    resp = reclamar(invitada_a, code_b, primera_fila(app, code_b))
+
+    assert resp.status_code == 404
+    assert profe.get(f"/api/games/{code_b}/state").get_json()["winner"] is None
