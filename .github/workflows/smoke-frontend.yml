@@ -1,0 +1,87 @@
+name: Prueba de humo del frontend
+
+# SCRUM-21: construye la misma imagen de Docker que se usa en desarrollo y en
+# el despliegue, comprueba que los archivos estáticos entraron completos y
+# corre una prueba de humo del tablero contra la app levantada.
+
+#
+# No se dispara sola: la llama `ci.yml` ("CI - Pruebas unitarias") como un job
+# más, después de las pruebas unitarias. Así ese workflow solo termina en
+# `success` si pasan las dos, y `deploy.yml` (que espera a ese workflow) no
+# despliega si falla cualquiera. `workflow_dispatch` permite correrla a mano.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  humo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_USER: humo
+          POSTGRES_PASSWORD: humo
+          POSTGRES_DB: humo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U humo -d humo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Construir la imagen de Docker
+        run: docker build --target dev -t loteria-app:humo .
+
+      - name: Comprobar que el frontend entró a la imagen
+        run: |
+          docker run --rm --entrypoint sh loteria-app:humo -c '
+            set -eu
+            cd /app
+            cartas=$(ls app/static/images/cartas/*.webp | wc -l)
+            [ "$cartas" -eq 54 ] || { echo "Se esperaban 54 cartas y hay $cartas"; exit 1; }
+            for f in css/tablero.css css/pantalla.css css/inicio.css js/comun.js js/jugador.js js/pantalla.js; do
+              [ -s "app/static/$f" ] || { echo "Falta app/static/$f"; exit 1; }
+            done
+            [ -s app/templates/pantalla/proyector.html ] || { echo "Falta la plantilla de la pantalla del profe"; exit 1; }
+            echo "Frontend completo dentro de la imagen: 54 cartas, JS, CSS y plantillas"
+          '
+
+      - name: Levantar la app
+        run: |
+          docker run -d --name loteria --network host \
+            -e DATABASE_URL=postgresql+psycopg2://humo:humo@127.0.0.1:5432/humo \
+            -e SECRET_KEY=clave-solo-para-ci \
+            loteria-app:humo
+
+      - name: Esperar a que responda /health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5000/health; then exit 0; fi
+            sleep 2
+          done
+          echo "La app no respondió a tiempo"
+          docker logs loteria
+          exit 1
+
+      - name: Crear tablas y cargar las 54 cartas
+        run: |
+          docker exec loteria flask --app run init-db
+          docker exec loteria flask --app run seed-cards
+
+      - name: Prueba de humo del tablero
+        run: python3 scripts/smoke_frontend.py http://127.0.0.1:5000
+
+      - name: Logs de la app (solo si algo falló)
+        if: failure()
+        run: docker logs loteria

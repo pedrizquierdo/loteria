@@ -1,4 +1,7 @@
 name: CI - Pruebas unitarias
+# No cambiar este nombre: `deploy.yml` espera a este workflow por nombre.
+# Incluye dos jobs obligatorios: pruebas unitarias y prueba de humo del
+# frontend. El workflow solo termina en `success` si pasan ambos.
 
 # Se ejecuta:
 # - en cada push a cualquier branch (feature-*, test-*, etc.) y también a main,
@@ -52,3 +55,14 @@ jobs:
 
       - name: Ejecutar pruebas
         run: python -m pytest -v
+
+  # Prueba de humo del frontend (SCRUM-21): construye la imagen de Docker,
+  # levanta la app con Postgres y recorre el flujo web completo. Va después de
+  # las pruebas unitarias; si falla, todo este workflow falla y `deploy.yml`
+  # no despliega. Marcar también este check como obligatorio en main.
+  humo:
+    name: Prueba de humo del frontend
+    needs: test
+    permissions:
+      contents: read
+    uses: ./.github/workflows/smoke-frontend.yml

@@ -217,7 +217,7 @@ Durante la revisión de despliegue se identificaron riesgos funcionales existent
   - **Pre-deploy Command:** `/bin/sh -c "flask --app run init-db && flask --app run seed-cards"` (Timeout: `180` segundos).
   - **Custom Start Command:** vacío (usa el `CMD` de la etapa `prod` del `Dockerfile`).
   - **Autodeploy directo:** ya desactivado en Railway para que el despliegue provenga únicamente del CD tras aprobar CI.
-- **Protección de `main` en GitHub:** exigir Pull Request, aprobación y checks obligatorios (`CI - Pruebas unitarias`) antes de hacer merge a `main`, sin push directo ni force-push.
+- **Protección de `main` en GitHub:** exigir Pull Request, aprobación y checks obligatorios (`Pruebas unitarias` y `Prueba de humo del frontend`, ambos del workflow `CI - Pruebas unitarias`) antes de hacer merge a `main`, sin push directo ni force-push.
 
 ### 10.2 Pre-deploy (inicialización de Neon)
 La inicialización idempotente de tablas y cartas se ejecuta automáticamente en cada despliegue mediante el **Pre-deploy Command** configurado en Railway:
@@ -227,7 +227,7 @@ La inicialización idempotente de tablas y cartas se ejecuta automáticamente en
 No se requiere ejecutar `railway run` manualmente desde equipos locales ni acceder a Neon desde el runner de GitHub Actions.
 
 ### 10.3 Pipeline CI/CD y `RAILWAY_TOKEN`
-- **Flujo:** `.github/workflows/deploy.yml` se activa mediante `workflow_run` únicamente cuando `"CI - Pruebas unitarias"` concluye con `success` tras un `push` a `main` en el repositorio original (`sin workflow_dispatch`).
+- **Flujo:** `.github/workflows/deploy.yml` se activa mediante `workflow_run` únicamente cuando `"CI - Pruebas unitarias"` concluye con `success` (ese workflow incluye las pruebas unitarias y la prueba de humo del frontend, `smoke-frontend.yml`, como jobs obligatorios: si falla cualquiera, no hay despliegue) tras un `push` a `main` en el repositorio original (`sin workflow_dispatch`).
 - **Identidad inequívoca del despliegue:** `.github/scripts/railway_cd.py` genera un marcador único `gh-cd:<sha>:run-<GITHUB_RUN_ID>-attempt-<GITHUB_RUN_ATTEMPT>`, ejecuta `railway up --service loteria --environment production --message <marcador> --detach --json`, correlaciona y fija exclusivamente ese `deployment.id` (rechazando IDs ambiguos, históricos o ajenos), espera a que alcance `SUCCESS` y solo entonces valida `GET https://loteria-production-21fd2f4c.up.railway.app/health` (`200 OK` con `status=ok` y `database=ok`).
 - **Concurrencia y verificación de SHA:**
   - La concurrencia (`group: deploy-production-...`, `cancel-in-progress: false`) está aplicada **al job autorizado `deploy`**, evitando que ejecuciones rechazadas interfieran con despliegues válidos. En el comportamiento por defecto de GitHub Actions (`queue: single`), `cancel-in-progress: false` conserva como máximo **1 ejecución pendiente** (si llega una tercera, reemplaza a la pendiente anterior), por lo que no garantiza conservar todas las ejecuciones pendientes en cola ilimitada.
@@ -245,8 +245,10 @@ No se requiere ejecutar `railway run` manualmente desde equipos locales ni acced
   `CD_PRODUCTION_ENABLED` con valor `true`.
 - Si la variable no existe o contiene `false`,
   el job de despliegue se omite.
-- Mantener el CD desactivado hasta integrar las pruebas
-  unitarias y la prueba de humo como condiciones obligatorias.
+- Las pruebas unitarias y la prueba de humo ya son condiciones
+  obligatorias del CI (`ci.yml` llama a `smoke-frontend.yml`).
+  Mantener el CD desactivado hasta verlas en verde en `main`
+  y validar el flujo completo.
 - La variable no sustituye las verificaciones del CI,
   SHA remoto, deployment ID ni healthcheck.
 - No activar antes de validar el CI completo.
@@ -267,7 +269,7 @@ Nunca realizar `force-push` a `main` ni desplegar manualmente saltando CI:
      git revert -m 1 <sha-del-merge-commit>
      ```
    - **Advertencia crítica:** `git revert` revierte únicamente el código fuente; **no** revierte automáticamente cambios de esquema o datos en PostgreSQL (Neon), los cuales deben evaluarse y migrarse por separado si aplica.
-3. Abrir **Pull Request** hacia `main`, esperar aprobación y `CI - Pruebas unitarias` en verde.
+3. Abrir **Pull Request** hacia `main`, esperar aprobación y `CI - Pruebas unitarias` en verde (pruebas unitarias y prueba de humo).
 4. Al hacer merge a `main`, `.github/workflows/deploy.yml` desplegará la versión revertida y verificará `/health` (aún pendiente de demostración en ejecución real).
 
 ### 10.5 Limitaciones de los planes gratuitos

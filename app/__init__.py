@@ -1,3 +1,5 @@
+import mimetypes
+
 from flask import Flask
 
 from app.db import db
@@ -46,5 +48,7 @@ def create_app(config_class=None):
     app.register_blueprint(panel_bp)
     app.register_blueprint(pantalla_bp)
     app.register_blueprint(ranking_bp)
+
+    mimetypes.add_type("image/webp", ".webp")
 
     return app
