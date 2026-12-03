@@ -330,6 +330,7 @@ def main() -> int:
         health_url,
         expected_deployment_id=target_id,
         deployment_confirmed=True,
+        fetch_fn=default_fetch_health,
         max_attempts=12,
         interval_s=5.0,
     )

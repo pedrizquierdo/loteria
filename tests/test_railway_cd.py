@@ -288,20 +288,27 @@ def test_timeout_en_polling_y_en_healthcheck():
 
 
 def test_flujo_main_realista_up_con_deployment_id_y_listado_meta_null(monkeypatch):
-    sha = "88c9f08e295fd670e116008a634849964c469c22"
-    new_id = "bd707af4-a6d4-4fba-8c12-bcd3c882fe7e"
-    old_id = "11111111-1111-1111-1111-111111111111"
+    sha = "00000000000000000000000000000000deadbeef"
+    new_id = "fake-deploy-id-0001"
+    old_id = "fake-old-deploy-0000"
+    health_url = "https://loteria-production-21fd2f4c.up.railway.app/health"
 
     monkeypatch.setenv("RAILWAY_TOKEN", "dummy-token-for-unit-test")
     monkeypatch.setenv("TESTED_SHA", sha)
-    monkeypatch.setenv("GITHUB_RUN_ID", "47047169931")
+    monkeypatch.setenv("GITHUB_RUN_ID", "99999999999")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     monkeypatch.setenv("RAILWAY_SERVICE", "loteria")
     monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
-    monkeypatch.setenv("RAILWAY_PROJECT_ID", "proj-abc")
-    monkeypatch.setenv("HEALTH_URL", "https://loteria-production-21fd2f4c.up.railway.app/health")
+    monkeypatch.setenv("RAILWAY_PROJECT_ID", "fake-proj-abc")
+    monkeypatch.setenv("HEALTH_URL", health_url)
+
+    def fail_on_network(*_args, **_kwargs):
+        raise AssertionError("No debe realizarse ninguna petición de red real durante la prueba.")
+
+    monkeypatch.setattr(railway_cd.urllib.request, "urlopen", fail_on_network)
 
     list_calls = 0
+    health_calls: list[str] = []
 
     def fake_subprocess_run(cmd, **_kwargs):
         nonlocal list_calls
@@ -347,16 +354,17 @@ def test_flujo_main_realista_up_con_deployment_id_y_listado_meta_null(monkeypatc
             )
         raise AssertionError(f"Comando inesperado: {cmd}")
 
+    def fake_fetch_health(url: str):
+        health_calls.append(url)
+        return (200, {"X-Deployment-Id": new_id}, '{"status":"ok","database":"ok"}')
+
     monkeypatch.setattr(railway_cd.subprocess, "run", fake_subprocess_run)
     monkeypatch.setattr(railway_cd.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(
-        railway_cd,
-        "default_fetch_health",
-        lambda _u: (200, {"X-Deployment-Id": new_id}, '{"status":"ok","database":"ok"}'),
-    )
+    monkeypatch.setattr(railway_cd, "default_fetch_health", fake_fetch_health)
 
     assert railway_cd.main() == 0
     assert list_calls == 3
+    assert health_calls == [health_url]
 
 
 def test_cd_requires_explicit_production_enable():
