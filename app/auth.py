@@ -8,6 +8,7 @@ para que las rutas de `/api/games` funcionen sin cambios.
 from functools import wraps
 
 from flask import g, session
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -16,11 +17,12 @@ from app.errors import ApiError
 from app.models import ROLES, User
 
 SESSION_USER_ID = "user_id"
-# Ids de los tableros que obtuvo ESTE navegador entrando como invitado, y de
-# las salas que creó con un profesor sin cuenta. La sesión de Flask va
-# firmada, así que otro navegador no puede inventarla: escribir el mismo
-# nombre en otro celular no da el tablero ni el lobby de nadie.
+SESSION_USER_TOKEN = "user_token"
+SESSION_GUEST_USERNAME = "guest_username"
+# Ids de los tableros que obtuvo ESTE navegador entrando como invitado, junto
+# con su semilla (token) para invalidar cookies tras una limpieza de BD.
 SESSION_TABLEROS_INVITADO = "tableros_invitado"
+SESSION_TABLEROS_TOKENS = "tableros_invitado_tokens"
 SESSION_SALAS_ANFITRION = "salas_anfitrion"
 MAX_IDS_EN_SESION = 20
 MIN_LARGO_PASSWORD = 6
@@ -32,10 +34,10 @@ _SIN_PASSWORD = "!temporal-sin-password"
 
 
 def normalizar_username(username):
-    """Limpia y valida el nombre de usuario."""
+    """Limpia espacios redundantes y valida el nombre de usuario."""
     if not isinstance(username, str):
         raise ApiError(400, "Ingresa un nombre de usuario.")
-    limpio = username.strip()
+    limpio = " ".join(username.split())
     if not limpio:
         raise ApiError(400, "Ingresa un nombre de usuario.")
     if len(limpio) > MAX_LARGO_USERNAME:
@@ -77,11 +79,21 @@ def registrar_usuario(username, password, role="jugador"):
     clave = validar_password(password)
     rol = validar_rol(role)
 
-    if db.session.query(User).filter_by(username=nombre).one_or_none() is not None:
+    existente = (
+        db.session.query(User)
+        .filter(
+            User.is_guest.is_(False),
+            func.lower(User.username) == nombre.lower(),
+        )
+        .one_or_none()
+    )
+    if existente is not None:
         raise ApiError(409, "Ese nombre de usuario ya está registrado.")
 
     usuario = User(
         username=nombre,
+        display_name=None,
+        is_guest=False,
         password_hash=generate_password_hash(clave),
         role=rol,
     )
@@ -101,7 +113,14 @@ def autenticar_usuario(username, password):
     if not isinstance(password, str) or not password:
         raise ApiError(400, "Ingresa tu contraseña.")
 
-    usuario = db.session.query(User).filter_by(username=nombre).one_or_none()
+    usuario = (
+        db.session.query(User)
+        .filter(
+            User.is_guest.is_(False),
+            func.lower(User.username) == nombre.lower(),
+        )
+        .one_or_none()
+    )
     if (
         usuario is None
         or usuario.password_hash.startswith("!")
@@ -116,7 +135,8 @@ def iniciar_sesion(usuario):
     """Guarda el usuario autenticado en la sesión (limpiando datos previos)."""
     session.clear()
     session[SESSION_USER_ID] = usuario.id
-    session["username"] = usuario.username
+    session[SESSION_USER_TOKEN] = usuario.session_token
+    session["username"] = usuario.nombre_visible
     session["role"] = usuario.role
 
 
@@ -128,10 +148,11 @@ def cerrar_sesion():
 def usuario_actual():
     """Devuelve el usuario autenticado en la sesión actual, o None."""
     user_id = session.get(SESSION_USER_ID)
-    if type(user_id) is not int:
+    user_token = session.get(SESSION_USER_TOKEN)
+    if type(user_id) is not int or not isinstance(user_token, str) or not user_token:
         return None
     usuario = db.session.get(User, user_id)
-    if usuario is None:
+    if usuario is None or usuario.is_guest or usuario.session_token != user_token:
         session.clear()
         return None
     return usuario
@@ -141,7 +162,7 @@ def usuario_json(usuario):
     """Representación pública segura del usuario (sin exponer password_hash)."""
     return {
         "id": usuario.id,
-        "username": usuario.username,
+        "username": usuario.nombre_visible,
         "role": usuario.role,
     }
 
@@ -179,19 +200,24 @@ def require_host(vista):
 def usuario_o_invitado_actual():
     """Usuario autenticado, o el invitado que entró a una sala solo con su nombre.
 
-    `/salas/unirse` deja en la sesión `username` y `role` (sin `user_id`) para
-    los alumnos sin cuenta. Esa identidad solo se acepta si corresponde a un
-    usuario de acceso rápido (sin contraseña real): una cuenta registrada con
-    contraseña siempre necesita sesión autenticada.
+    `/salas/unirse` deja en la sesión `guest_username` (identidad interna única)
+    y `role='jugador'` para alumnos sin cuenta. Una cuenta registrada con
+    contraseña siempre necesita sesión autenticada (`user_id` + `user_token`).
     """
     usuario = usuario_actual()
     if usuario is not None:
         return usuario
-    nombre = session.get("username")
-    if session.get("role") != "jugador" or not isinstance(nombre, str) or not nombre:
+    guest_username = session.get(SESSION_GUEST_USERNAME)
+    if (
+        session.get("role") != "jugador"
+        or not isinstance(guest_username, str)
+        or not guest_username
+    ):
         return None
     invitado = (
-        db.session.query(User).filter_by(username=nombre, role="jugador").one_or_none()
+        db.session.query(User)
+        .filter_by(username=guest_username, role="jugador", is_guest=True)
+        .one_or_none()
     )
     if invitado is None or not invitado.password_hash.startswith("!"):
         return None
@@ -217,13 +243,28 @@ def tableros_invitado_en_sesion():
     return _ids_en_sesion(SESSION_TABLEROS_INVITADO)
 
 
-def recordar_tablero_invitado(tablero_id):
-    """Vincula `tablero_id` a la sesión de este navegador."""
+def tableros_invitado_tokens():
+    """Mapa `{str(tablero_id): int(seed)}` para validar tableros de invitado."""
+    raw = session.get(SESSION_TABLEROS_TOKENS)
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): v for k, v in raw.items() if type(v) is int}
+
+
+def recordar_tablero_invitado(tablero_id, seed=None):
+    """Vincula `tablero_id` (y su `seed` si está disponible) a la sesión de este navegador."""
     _recordar_id_en_sesion(SESSION_TABLEROS_INVITADO, tablero_id)
+    if type(seed) is int:
+        tokens = dict(tableros_invitado_tokens())
+        tokens[str(tablero_id)] = seed
+        activos = {str(i) for i in (session.get(SESSION_TABLEROS_INVITADO) or [])}
+        session[SESSION_TABLEROS_TOKENS] = {
+            k: v for k, v in tokens.items() if k in activos
+        }
 
 
 def salas_anfitrion_en_sesion():
-    """Ids de las salas que creó este navegador con un profesor sin cuenta."""
+    """Ids de las salas que creó este navegador."""
     return _ids_en_sesion(SESSION_SALAS_ANFITRION)
 
 
@@ -233,29 +274,22 @@ def recordar_sala_anfitrion(partida_id):
 
 
 def es_anfitrion_de(partida):
-    """¿La sesión actual es el profesor de `partida`?
-
-    Una cuenta autenticada lo es si es el `host_id`. Un profesor sin cuenta
-    (solo nombre) solo desde el navegador donde creó la sala: escribir su
-    nombre en otro navegador no da acceso al lobby.
-    """
+    """¿La sesión actual es el profesor autenticado dueño de `partida`?"""
     usuario = usuario_actual()
-    if usuario is not None:
-        return partida.host_id == usuario.id
-    return partida.id in salas_anfitrion_en_sesion()
+    if usuario is None or usuario.role != "profesor":
+        return False
+    return partida.host_id == usuario.id
 
 
 def puede_usar_tablero(tablero):
-    """¿La sesión actual puede ver y reclamar con `tablero`?
-
-    Una cuenta autenticada usa los tableros de su `user_id`. Un invitado (solo
-    nombre) únicamente los que obtuvo desde este mismo navegador, para que otro
-    celular no se quede con un tablero ajeno escribiendo el mismo nombre.
-    """
+    """¿La sesión actual puede ver y reclamar con `tablero`?"""
     usuario = usuario_actual()
     if usuario is not None:
         return tablero.user_id == usuario.id
-    return tablero.id in tableros_invitado_en_sesion()
+    if tablero.id not in tableros_invitado_en_sesion():
+        return False
+    tokens = tableros_invitado_tokens()
+    return tokens.get(str(tablero.id)) == tablero.seed
 
 
 def require_player_o_invitado(vista):

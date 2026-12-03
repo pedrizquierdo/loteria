@@ -43,9 +43,28 @@ def extraer_codigo_de_redirect(resp):
     return coincidencia.group(1)
 
 
+def asegurar_profesor(cliente, username="Prof. Luis"):
+    """Autentica `cliente` como profesor si aún no tiene sesión real."""
+    with cliente.session_transaction() as sesion:
+        if "user_id" in sesion:
+            return
+    resp = cliente.post(
+        "/api/auth/register",
+        json={"username": username, "password": PASSWORD_PRUEBA, "role": "profesor"},
+    )
+    if resp.status_code == 409:
+        resp = cliente.post(
+            "/api/auth/login",
+            json={"username": username, "password": PASSWORD_PRUEBA},
+        )
+        assert resp.status_code == 200, resp.get_json()
+    else:
+        assert resp.status_code == 201, resp.get_json()
+
+
 def crear_sala_web(cliente, username="Prof. Luis", **opciones):
-    datos = {"username": username, **opciones}
-    resp = cliente.post("/salas/crear", data=datos)
+    asegurar_profesor(cliente, username=username)
+    resp = cliente.post("/salas/crear", data=opciones)
     return extraer_codigo_de_redirect(resp), resp
 
 
@@ -66,8 +85,13 @@ def test_inicio_salas_muestra_accesos_a_crear_y_unirse(client):
     assert "/salas/unirse" in html
 
 
-def test_pantalla_crear_sala_responde_200(client):
-    resp = client.get("/salas/crear")
+def test_pantalla_crear_sala_responde_200(app, client):
+    resp_anon = client.get("/salas/crear")
+    assert resp_anon.status_code == 302
+    assert "/auth/login" in resp_anon.headers["Location"]
+
+    cliente_profe = registrar_y_entrar(app, "Prof. Luis", role="profesor")
+    resp = cliente_profe.get("/salas/crear")
     html = resp.get_data(as_text=True)
 
     assert resp.status_code == 200
@@ -170,16 +194,14 @@ def test_crear_multiples_salas_genera_codigos_unicos(app):
 @pytest.mark.parametrize(
     "payload",
     [
-        {"username": ""},
-        {"username": "   "},
-        {"username": "a" * 81},
-        {"username": "Prof. Luis", "figure": "cruz"},
-        {"username": "Prof. Luis", "difficulty": "imposible"},
-        {"username": "Prof. Luis", "mode": "rapido"},
+        {"figure": "cruz"},
+        {"difficulty": "imposible"},
+        {"mode": "rapido"},
     ],
 )
-def test_crear_sala_rechaza_datos_invalidos(app, client, payload):
-    resp = client.post("/salas/crear", data=payload)
+def test_crear_sala_rechaza_datos_invalidos(app, payload):
+    cliente_profe = registrar_y_entrar(app, "Prof. Luis", role="profesor")
+    resp = cliente_profe.post("/salas/crear", data=payload)
 
     assert resp.status_code == 400
     assert 'role="alert"' in resp.get_data(as_text=True)
@@ -194,9 +216,13 @@ def test_jugador_existente_no_puede_crear_sala(app):
     cliente_alumno = app.test_client()
     assert unirse_web(cliente_alumno, codigo, username="Ana").status_code == 302
 
-    resp = cliente_alumno.post("/salas/crear", data={"username": "Ana"})
-    assert resp.status_code == 403
-    assert "jugador" in resp.get_data(as_text=True).lower()
+    resp = cliente_alumno.post("/salas/crear", data={})
+    assert resp.status_code == 401
+
+    cliente_jugador_auth = registrar_y_entrar(app, "AnaRegistrada", role="jugador")
+    resp_auth = cliente_jugador_auth.post("/salas/crear", data={})
+    assert resp_auth.status_code == 403
+    assert "profesor" in resp_auth.get_data(as_text=True).lower()
     with app.app_context():
         assert db.session.query(Game).count() == 1
 
@@ -235,7 +261,7 @@ def test_alumno_se_une_y_recibe_tablero_de_16_cartas_unicas(app):
     assert urlparse(resp.headers["Location"]).path == f"/salas/{codigo}/jugador"
 
     with app.app_context():
-        ana = db.session.query(User).filter_by(username="Ana López").one()
+        ana = db.session.query(User).filter_by(display_name="Ana López", is_guest=True).one()
         assert ana.role == "jugador"
         tablero = db.session.query(Board).filter_by(user_id=ana.id).one()
         ids = [c.card_id for c in tablero.cards]
@@ -581,8 +607,8 @@ def test_alumno_no_puede_unirse_con_el_nombre_del_profesor(app):
 
     intruso = app.test_client()
     resp = unirse_web(intruso, codigo, username="Prof. Luis")
-    assert resp.status_code == 409
-    assert "lo usa un profesor" in resp.get_data(as_text=True)
+    assert resp.status_code == 401
+    assert "inicia sesión" in resp.get_data(as_text=True).lower()
     with app.app_context():
         assert db.session.query(Board).count() == 0
     with intruso.session_transaction() as sesion:
@@ -593,13 +619,13 @@ def test_nombre_de_profesor_sin_cuenta_solo_crea_salas_desde_su_navegador(app):
     cliente_profe = app.test_client()
     crear_sala_web(cliente_profe, username="Prof. Luis")
 
-    # Otro navegador no puede crear salas a nombre de ese profesor.
+    # Otro navegador sin sesión autenticada no puede crear salas.
     intruso = app.test_client()
     resp = intruso.post("/salas/crear", data={"username": "Prof. Luis"})
-    assert resp.status_code == 409
-    assert "ya está en uso" in resp.get_data(as_text=True)
+    assert resp.status_code == 401
+    assert "iniciar sesión" in resp.get_data(as_text=True).lower()
 
-    # El profesor, desde su navegador, sí puede crear otra sala.
+    # El profesor autenticado sí puede crear otra sala.
     codigo_2, _ = crear_sala_web(cliente_profe, username="Prof. Luis")
     assert cliente_profe.get(f"/salas/{codigo_2}").status_code == 200
     with app.app_context():

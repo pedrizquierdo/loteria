@@ -24,20 +24,16 @@
 
     <form class="stack-form" method="post" action="{{ url_for('salas.crear') }}">
       <div class="field">
-        <label for="profesor-nombre">Nombre del profesor</label>
+        <label for="profesor-nombre">Anfitrión autenticado</label>
         <input
           id="profesor-nombre"
           name="username"
           type="text"
           class="input"
           value="{{ valores.username }}"
-          placeholder="Ej. Prof. Luis"
-          maxlength="80"
-          autocomplete="username"
-          required
-          autofocus
+          readonly
         >
-        <span class="field-hint">Este nombre te identificará como anfitrión de la sala.</span>
+        <span class="field-hint">La sala se crea con tu cuenta de profesor autenticada.</span>
       </div>
 
       <fieldset class="field fieldset">

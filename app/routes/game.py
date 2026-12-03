@@ -167,7 +167,7 @@ def _tablero_json(partida, tablero):
 
 def _ganador_json(ganador):
     return {
-        "username": ganador.user.username,
+        "username": ganador.user.nombre_visible,
         "board_id": ganador.board_id,
         "figure": ganador.figure,
         "won_at": ganador.won_at.isoformat(),
@@ -364,5 +364,9 @@ def cantar_loteria(code):
     )
     db.session.add(ganador)
     partida.status = "terminada"
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError as exc:
+        db.session.rollback()
+        raise ApiError(409, "La partida ya terminó.") from exc
     return jsonify({"valid": True, "winner": _ganador_json(ganador), **_estado_json(partida)})

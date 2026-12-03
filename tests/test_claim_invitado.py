@@ -7,6 +7,8 @@ usuarios de acceso rápido, sin contraseña real).
 
 import pytest
 
+from sqlalchemy import func
+
 from app.db import db
 from app.models import Board, Game, User
 
@@ -49,7 +51,10 @@ def primera_fila(app, code, nombre=INVITADO):
             db.session.query(Board)
             .join(User, Board.user_id == User.id)
             .join(Game, Board.game_id == Game.id)
-            .filter(Game.code == code, User.username == nombre)
+            .filter(
+                Game.code == code,
+                func.coalesce(User.display_name, User.username) == nombre,
+            )
             .one()
         )
         return [c.card_id for c in tablero.cards[:4]]
@@ -148,7 +153,7 @@ def test_otro_navegador_con_el_nombre_del_invitado_no_puede_reclamar(app):
 
     resp = reclamar(suplantador, code, fila)
 
-    assert resp.status_code == 404
+    assert resp.status_code in (401, 404)
     estado = profe.get(f"/api/games/{code}/state").get_json()
     assert estado["status"] == "en_juego"
     assert estado["winner"] is None

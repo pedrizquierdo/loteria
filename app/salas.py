@@ -92,10 +92,10 @@ def normalizar_codigo(codigo):
 
 
 def normalizar_nombre(nombre):
-    """Valida y limpia el nombre del usuario."""
+    """Valida y limpia espacios redundantes del nombre visible."""
     if not isinstance(nombre, str):
         raise SalaError(400, "Ingresa tu nombre para continuar.")
-    limpio = nombre.strip()
+    limpio = " ".join(nombre.split())
     if not limpio:
         raise SalaError(400, "Ingresa tu nombre para continuar.")
     if len(limpio) > MAX_LARGO_NOMBRE:
@@ -184,44 +184,23 @@ def buscar_sala(codigo, bloquear=False):
 
 
 def crear_sala(
-    nombre_profesor,
+    nombre_profesor=None,
     figure="fila",
     difficulty="normal",
     mode="manual",
     usuario_autenticado=None,
     salas_anfitrion=frozenset(),
 ):
-    """Crea una nueva partida en estado de espera con código único.
+    """Crea una nueva partida en estado de espera para un profesor autenticado."""
+    if usuario_autenticado is None or usuario_autenticado.is_guest:
+        raise SalaError(401, "Debes iniciar sesión como profesor para crear una sala.")
+    if usuario_autenticado.role != "profesor":
+        raise SalaError(403, "Solo un profesor autenticado puede crear una sala.")
 
-    Un profesor sin cuenta (solo nombre) que ya tiene salas solo puede volver a
-    usar su nombre desde el navegador donde creó alguna de ellas (`salas_anfitrion`):
-    así otro navegador no se hace pasar por él escribiendo el mismo nombre.
-    """
-    nombre_norm = normalizar_nombre(nombre_profesor)
     figura_val = _validar_opcion("figura", figure, FIGURAS)
     dificultad_val = _validar_opcion("dificultad", difficulty, DIFICULTADES_VALIDAS)
     modo_val = _validar_opcion("modo", mode, MODOS)
-
-    profesor = _obtener_o_crear_usuario(
-        nombre_norm,
-        rol_si_es_nuevo="profesor",
-        exigir_rol="profesor",
-        usuario_autenticado=usuario_autenticado,
-    )
-
-    es_su_cuenta = (
-        usuario_autenticado is not None and usuario_autenticado.id == profesor.id
-    )
-    if not es_su_cuenta:
-        salas_previas = set(
-            db.session.scalars(select(Game.id).where(Game.host_id == profesor.id))
-        )
-        if salas_previas and not (salas_previas & set(salas_anfitrion)):
-            raise SalaError(
-                409,
-                "Ese nombre de profesor ya está en uso. Si eres tú, crea la sala "
-                "desde el mismo navegador o inicia sesión; si no, elige otro nombre.",
-            )
+    profesor = usuario_autenticado
 
     for _ in range(10):
         codigo = generar_codigo_sala()
@@ -248,63 +227,103 @@ def crear_sala(
     return partida, profesor
 
 
-def unirse_a_sala(
-    codigo, nombre_jugador, usuario_autenticado=None, tableros_invitado=frozenset()
-):
-    """Une un alumno a una sala y genera su tablero de 16 cartas.
+def _es_tablero_del_navegador(tablero, tableros_invitado, tableros_tokens):
+    if tablero.id not in tableros_invitado:
+        return False
+    if tableros_tokens is None:
+        return True
+    return tableros_tokens.get(str(tablero.id)) == tablero.seed
 
-    Es idempotente: si el alumno ya tenía tablero en esta sala, devuelve el
-    mismo sin crear duplicados. Si el nombre corresponde a una cuenta registrada
-    con contraseña real, exige sesión autenticada. Si es un invitado (solo
-    nombre), el tablero existente solo se devuelve cuando su id está en
-    `tableros_invitado` (los que obtuvo este mismo navegador); si no, el nombre
-    ya está ocupado en la sala. Devuelve `(partida, tablero, jugador, creado)`.
-    """
+
+def unirse_a_sala(
+    codigo,
+    nombre_jugador,
+    usuario_autenticado=None,
+    tableros_invitado=frozenset(),
+    tableros_tokens=None,
+):
+    """Une un alumno (autenticado o invitado) a una sala y genera su tablero."""
     codigo_norm = normalizar_codigo(codigo)
     nombre_norm = normalizar_nombre(nombre_jugador)
 
     # Bloquea la partida primero: si no existe, falla con 404 sin crear usuarios.
     partida = buscar_sala(codigo_norm, bloquear=True)
 
-    usuario = db.session.query(User).filter_by(username=nombre_norm).one_or_none()
-    if usuario is not None:
-        _verificar_cuenta_protegida(usuario, usuario_autenticado)
-        # El nombre de un profesor sin cuenta no se usa para jugar: si no, la
-        # sesión del alumno quedaría con ese nombre y rol de profesor.
-        if usuario.role == "profesor" and not _tiene_password_real(usuario):
-            raise SalaError(
-                409, "Ese nombre lo usa un profesor. Elige otro nombre para jugar."
-            )
+    if usuario_autenticado is not None:
         tablero_existente = (
             db.session.execute(
                 select(Board)
                 .options(joinedload(Board.cards).joinedload(BoardCard.card))
-                .where(Board.game_id == partida.id, Board.user_id == usuario.id)
+                .where(Board.game_id == partida.id, Board.user_id == usuario_autenticado.id)
             )
             .unique()
             .scalar_one_or_none()
         )
         if tablero_existente is not None:
-            es_su_cuenta = (
-                usuario_autenticado is not None and usuario_autenticado.id == usuario.id
-            )
-            if not es_su_cuenta and tablero_existente.id not in tableros_invitado:
-                raise SalaError(
-                    409,
-                    "Ese nombre ya está en uso en esta sala. Si eres tú, vuelve a "
-                    "entrar desde el mismo celular; si no, elige otro nombre.",
-                )
             db.session.commit()
-            return partida, tablero_existente, usuario, False
+            return partida, tablero_existente, usuario_autenticado, False
+        if partida.status == "terminada":
+            raise SalaError(409, "La partida ya terminó; ya no es posible unirse.")
+        jugador = usuario_autenticado
+    else:
+        cuenta_registrada = (
+            db.session.query(User)
+            .filter(
+                User.is_guest.is_(False),
+                func.lower(User.username) == nombre_norm.lower(),
+            )
+            .one_or_none()
+        )
+        if cuenta_registrada is not None:
+            raise SalaError(
+                401,
+                "Ese nombre pertenece a una cuenta registrada con contraseña. "
+                "Inicia sesión primero para usarlo.",
+            )
 
-    if partida.status == "terminada":
-        raise SalaError(409, "La partida ya terminó; ya no es posible unirse.")
+        tableros_sala = (
+            db.session.execute(
+                select(Board)
+                .join(User, Board.user_id == User.id)
+                .options(
+                    joinedload(Board.user),
+                    joinedload(Board.cards).joinedload(BoardCard.card),
+                )
+                .where(
+                    Board.game_id == partida.id,
+                    func.lower(func.coalesce(User.display_name, User.username))
+                    == nombre_norm.lower(),
+                )
+            )
+            .unique()
+            .scalars()
+            .all()
+        )
+        for tablero_existente in tableros_sala:
+            if _es_tablero_del_navegador(
+                tablero_existente, tableros_invitado, tableros_tokens
+            ):
+                db.session.commit()
+                return partida, tablero_existente, tablero_existente.user, False
+            raise SalaError(
+                409,
+                "Ese nombre ya está en uso en esta sala. Si eres tú, vuelve a "
+                "entrar desde el mismo celular; si no, elige otro nombre.",
+            )
 
-    jugador = _obtener_o_crear_usuario(
-        nombre_norm,
-        rol_si_es_nuevo="jugador",
-        usuario_autenticado=usuario_autenticado,
-    )
+        if partida.status == "terminada":
+            raise SalaError(409, "La partida ya terminó; ya no es posible unirse.")
+
+        jugador = User(
+            username=f"inv_{partida.code}_{secrets.token_hex(6)}",
+            display_name=nombre_norm,
+            is_guest=True,
+            password_hash=_SIN_PASSWORD,
+            role="jugador",
+        )
+        db.session.add(jugador)
+        db.session.flush()
+
     semilla = secrets.randbelow(MAX_SEMILLA)
     tablero = Board(game_id=partida.id, user_id=jugador.id, seed=semilla)
     tablero.cards = [
@@ -314,7 +333,6 @@ def unirse_a_sala(
     db.session.add(tablero)
     db.session.commit()
 
-    # Recarga el tablero con sus cartas asociadas para renderizar sin consultas extra.
     tablero = (
         db.session.execute(
             select(Board)
@@ -347,14 +365,14 @@ def obtener_tablero_jugador(partida, username):
 
 
 def listar_jugadores_sala(partida):
-    """Devuelve los nombres de los jugadores unidos en orden de llegada."""
+    """Devuelve los nombres visibles de los jugadores unidos en orden de llegada."""
     tableros = db.session.scalars(
         select(Board)
         .options(joinedload(Board.user))
         .where(Board.game_id == partida.id)
         .order_by(Board.id)
     ).all()
-    return [t.user.username for t in tableros]
+    return [t.user.nombre_visible for t in tableros]
 
 
 def resumen_sala(partida):
@@ -367,7 +385,7 @@ def resumen_sala(partida):
     )
     return {
         "code": partida.code,
-        "host": partida.host.username,
+        "host": partida.host.nombre_visible,
         "status": partida.status,
         "status_label": ETIQUETAS_ESTADO.get(partida.status, partida.status),
         "figure": partida.figure,

@@ -1,5 +1,6 @@
 """Modelos de base de datos (solo datos; la lógica del juego vive en app/game/)."""
 
+import secrets
 from datetime import datetime, timezone
 
 from app.db import db
@@ -28,6 +29,13 @@ class User(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(80), unique=True, nullable=False)
+    display_name = db.Column(db.String(80), nullable=True)
+    is_guest = db.Column(
+        db.Boolean, nullable=False, default=False, server_default=db.text("false")
+    )
+    session_token = db.Column(
+        db.String(32), nullable=False, default=lambda: secrets.token_hex(16)
+    )
     password_hash = db.Column(db.String(255), nullable=False)
     role = db.Column(db.String(20), nullable=False, default="jugador")
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_ahora)
@@ -36,8 +44,12 @@ class User(db.Model):
     boards = db.relationship("Board", back_populates="user")
     wins = db.relationship("Winner", back_populates="user")
 
+    @property
+    def nombre_visible(self):
+        return self.display_name or self.username
+
     def __repr__(self):
-        return f"<User {self.username} ({self.role})>"
+        return f"<User {self.nombre_visible} ({self.role})>"
 
 
 class Card(db.Model):
@@ -151,6 +163,7 @@ class CalledCard(db.Model):
     __tablename__ = "called_cards"
     __table_args__ = (
         db.UniqueConstraint("game_id", "card_id", name="uq_called_cards_game_card"),
+        db.UniqueConstraint("game_id", "order", name="uq_called_cards_game_order"),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -168,7 +181,10 @@ class CalledCard(db.Model):
 
 class Winner(db.Model):
     __tablename__ = "winners"
-    __table_args__ = (db.CheckConstraint(_en("figure", FIGURAS), name="ck_winners_figure"),)
+    __table_args__ = (
+        db.CheckConstraint(_en("figure", FIGURAS), name="ck_winners_figure"),
+        db.UniqueConstraint("game_id", name="uq_winners_game"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     game_id = db.Column(db.Integer, db.ForeignKey("games.id"), nullable=False)

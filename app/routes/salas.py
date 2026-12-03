@@ -3,17 +3,23 @@
 from flask import Blueprint, jsonify, redirect, render_template, request, session, url_for
 
 from app.auth import (
+    SESSION_GUEST_USERNAME,
     SESSION_USER_ID,
+    SESSION_USER_TOKEN,
     es_anfitrion_de,
     puede_usar_tablero,
     recordar_sala_anfitrion,
     recordar_tablero_invitado,
     salas_anfitrion_en_sesion,
     tableros_invitado_en_sesion,
+    tableros_invitado_tokens,
     usuario_actual,
+    usuario_o_invitado_actual,
 )
 from app.db import db
-from app.models import DIFICULTADES_VALIDAS, FIGURAS, MODOS
+from app.models import DIFICULTADES_VALIDAS, FIGURAS, MODOS, Board, BoardCard
+from sqlalchemy import select
+from sqlalchemy.orm import joinedload
 from app.salas import (
     DESCRIPCIONES_FIGURA,
     ETIQUETAS_DIFICULTAD,
@@ -49,16 +55,23 @@ def _opciones_creacion():
     }
 
 
-def _username_en_sesion():
-    usuario = usuario_actual()
-    if usuario is not None:
-        return usuario.username
-    return session.get("username")
-
-
-def _tablero_propio(partida, username):
-    """Tablero de `username` en la sala, solo si esta sesión puede usarlo."""
-    tablero = obtener_tablero_jugador(partida, username)
+def _tablero_propio(partida):
+    """Tablero del usuario/invitado actual en la sala, solo si esta sesión puede usarlo."""
+    usuario = usuario_o_invitado_actual()
+    if usuario is None:
+        return None
+    tablero = (
+        db.session.execute(
+            select(Board)
+            .options(
+                joinedload(Board.user),
+                joinedload(Board.cards).joinedload(BoardCard.card),
+            )
+            .where(Board.game_id == partida.id, Board.user_id == usuario.id)
+        )
+        .unique()
+        .scalar_one_or_none()
+    )
     if tablero is None or not puede_usar_tablero(tablero):
         return None
     return tablero
@@ -68,23 +81,40 @@ def _guardar_identidad_sala(usuario, usuario_sesion):
     """Actualiza la sesión de sala sin mezclar un `user_id` de otra cuenta."""
     if usuario_sesion is None or usuario_sesion.id != usuario.id:
         session.pop(SESSION_USER_ID, None)
-    session["username"] = usuario.username
+        session.pop(SESSION_USER_TOKEN, None)
+    if usuario.is_guest:
+        session[SESSION_GUEST_USERNAME] = usuario.username
+    else:
+        session.pop(SESSION_GUEST_USERNAME, None)
+    session["username"] = usuario.nombre_visible
     session["role"] = usuario.role
 
 
 @bp.route("/crear", methods=["GET", "POST"])
 def crear():
-    """Pantalla del profesor para crear una nueva sala con código."""
+    """Pantalla del profesor autenticado para crear una nueva sala con código."""
     usuario_sesion = usuario_actual()
     if request.method == "GET":
-        if usuario_sesion is not None and usuario_sesion.role == "profesor":
-            username_inicial = usuario_sesion.username
-        elif session.get("role") == "profesor":
-            username_inicial = session.get("username", "")
-        else:
-            username_inicial = ""
+        if usuario_sesion is None:
+            return redirect(url_for("auth.login", next=url_for("salas.crear")))
+        if usuario_sesion.role != "profesor":
+            return (
+                render_template(
+                    "salas/crear.html",
+                    valores={
+                        "username": usuario_sesion.nombre_visible,
+                        "figure": "fila",
+                        "mode": "manual",
+                        "difficulty": "normal",
+                    },
+                    error="Solo un profesor autenticado puede crear una sala.",
+                    requiere_login=False,
+                    **_opciones_creacion(),
+                ),
+                403,
+            )
         valores = {
-            "username": username_inicial,
+            "username": usuario_sesion.nombre_visible,
             "figure": "fila",
             "mode": "manual",
             "difficulty": "normal",
@@ -98,19 +128,17 @@ def crear():
         )
 
     valores = {
-        "username": (request.form.get("username") or "").strip(),
+        "username": usuario_sesion.nombre_visible if usuario_sesion is not None else "",
         "figure": request.form.get("figure", "fila"),
         "mode": request.form.get("mode", "manual"),
         "difficulty": request.form.get("difficulty", "normal"),
     }
     try:
         partida, profesor = crear_sala(
-            nombre_profesor=valores["username"],
             figure=valores["figure"],
             difficulty=valores["difficulty"],
             mode=valores["mode"],
             usuario_autenticado=usuario_sesion,
-            salas_anfitrion=salas_anfitrion_en_sesion(),
         )
     except SalaError as err:
         db.session.rollback()
@@ -126,8 +154,7 @@ def crear():
         )
 
     _guardar_identidad_sala(profesor, usuario_sesion)
-    if usuario_sesion is None or usuario_sesion.id != profesor.id:
-        recordar_sala_anfitrion(partida.id)
+    recordar_sala_anfitrion(partida.id)
     return redirect(url_for("salas.ver_sala", code=partida.code))
 
 
@@ -173,6 +200,7 @@ def unirse():
             nombre_crudo,
             usuario_autenticado=usuario_sesion,
             tableros_invitado=tableros_invitado_en_sesion(),
+            tableros_tokens=tableros_invitado_tokens(),
         )
     except SalaError as err:
         db.session.rollback()
@@ -191,8 +219,8 @@ def unirse():
         )
 
     _guardar_identidad_sala(jugador, usuario_sesion)
-    if usuario_sesion is None or usuario_sesion.id != jugador.id:
-        recordar_tablero_invitado(tablero.id)
+    if jugador.is_guest or usuario_sesion is None:
+        recordar_tablero_invitado(tablero.id, tablero.seed)
     return redirect(url_for("salas.vista_jugador", code=partida.code))
 
 
@@ -218,7 +246,6 @@ def ver_sala(code):
             err.status,
         )
 
-    usuario_actual_nombre = _username_en_sesion()
     if es_anfitrion_de(partida):
         enlace_unirse = url_for("salas.unirse", code=partida.code, _external=True)
         return render_template(
@@ -227,7 +254,7 @@ def ver_sala(code):
             enlace_unirse=enlace_unirse,
         )
 
-    if _tablero_propio(partida, usuario_actual_nombre) is not None:
+    if _tablero_propio(partida) is not None:
         return redirect(url_for("salas.vista_jugador", code=partida.code))
 
     return redirect(url_for("salas.unirse", code=partida.code))
@@ -248,15 +275,14 @@ def vista_jugador(code):
             err.status,
         )
 
-    usuario_actual_nombre = _username_en_sesion()
-    tablero = _tablero_propio(partida, usuario_actual_nombre)
+    tablero = _tablero_propio(partida)
     if tablero is None:
         return redirect(url_for("salas.unirse", code=partida.code))
 
     return render_template(
         "salas/jugador.html",
         sala=resumen_sala(partida),
-        jugador=usuario_actual_nombre,
+        jugador=tablero.user.nombre_visible,
         tablero=tablero,
     )
 
