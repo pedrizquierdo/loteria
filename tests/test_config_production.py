@@ -185,9 +185,15 @@ def test_compatibilidad_desarrollo_y_pruebas(monkeypatch):
     assert app_dev.config["SESSION_COOKIE_HTTPONLY"] is True
     assert app_dev.config["SESSION_COOKIE_SAMESITE"] == "Lax"
 
+    test_db_url = (
+        "postgresql+psycopg2://test_user:test_password@db:5432/loteria_test"
+    )
+    monkeypatch.setenv("TEST_DATABASE_URL", test_db_url)
+
     app_test = create_app(TestingConfig)
     assert app_test.config["TESTING"] is True
     assert app_test.config["DEBUG"] is False
+    assert app_test.config["SQLALCHEMY_DATABASE_URI"] == test_db_url
 
 
 def test_app_env_invalido_falla_claramente(monkeypatch):
