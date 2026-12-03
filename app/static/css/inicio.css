@@ -1,0 +1,342 @@
+/* Página principal (/). Se carga después de salas.css y reutiliza sus
+ * variables (--crimson, --teal, --gold, --border...). Mobile-first. */
+
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+.inicio-envoltura {
+  width: 100%;
+  max-width: 940px;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
+}
+
+.solo-lector {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- Encabezado ---------- */
+
+.inicio-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 0 0.75rem;
+}
+
+.inicio-marca {
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--crimson-dark);
+}
+
+.inicio-cuenta {
+  display: flex;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+  color: var(--ink-muted);
+}
+
+.inicio-cuenta a {
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+
+.inicio-cuenta form {
+  margin: 0;
+}
+
+.inicio-salir {
+  padding: 0;
+  font: inherit;
+  color: var(--ink-muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.inicio-salir:hover,
+.inicio-salir:focus-visible {
+  color: var(--crimson-dark);
+  text-decoration: underline;
+}
+
+.inicio-cuenta a:hover,
+.inicio-cuenta a:focus-visible {
+  color: var(--crimson-dark);
+  text-decoration: underline;
+}
+
+/* Banderines de papel picado: un mosaico de 4 colores que se repite. */
+.banderines {
+  height: 38px;
+  margin-bottom: 0.4rem;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='236' height='40' viewBox='0 0 236 40'><path d='M0 0h50v33l-25 -8l-25 8z' fill='%23c6362b'/><path d='M59 0h50v33l-25 -8l-25 8z' fill='%230e7c7b'/><path d='M118 0h50v33l-25 -8l-25 8z' fill='%23dba02c'/><path d='M177 0h50v33l-25 -8l-25 8z' fill='%232d4a8a'/></svg>");
+  background-repeat: repeat-x;
+  background-size: auto 100%;
+}
+
+/* ---------- Título ---------- */
+
+.inicio-hero {
+  padding: 1.5rem 0 1.25rem;
+  text-align: center;
+}
+
+.inicio-hero h1 {
+  margin: 0;
+  font-size: clamp(1.8rem, 6vw, 2.5rem);
+  line-height: 1.15;
+  color: var(--crimson-dark);
+}
+
+.inicio-hero p {
+  margin: 0.4rem 0 0;
+  font-size: 1.05rem;
+  color: var(--ink-muted);
+}
+
+/* ---------- Tarjetas de rol ---------- */
+
+.inicio-roles {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+@media (min-width: 640px) {
+  .inicio-roles {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.rol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 1.4rem 1.25rem 1.5rem;
+  text-align: center;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.rol-icono,
+.atajo-icono {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rol-icono {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+
+.rol h2 {
+  margin: 0.5rem 0 0.35rem;
+  font-size: 1.45rem;
+}
+
+.rol p {
+  margin: 0 0 1rem;
+  font-size: 0.9rem;
+  color: var(--ink-muted);
+}
+
+.rol-alumno .rol-icono,
+.rol-alumno h2 {
+  color: var(--teal-dark);
+}
+
+.rol-profe .rol-icono,
+.rol-profe h2 {
+  color: var(--crimson-dark);
+}
+
+.rol-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  width: 100%;
+  margin-top: auto;
+}
+
+.rol-codigo {
+  width: 100%;
+  min-height: 2.9rem;
+  padding: 0.6rem 0.9rem;
+  font: inherit;
+  font-size: 1.05rem;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  background: #f2f1ee;
+  border: 1px solid #dcd8d2;
+  border-radius: var(--radius-sm);
+}
+
+.rol-codigo::placeholder {
+  text-transform: none;
+  letter-spacing: 0;
+  color: #77706a;
+}
+
+.rol-codigo:focus {
+  outline: 3px solid rgba(14, 124, 123, 0.35);
+  border-color: var(--teal);
+  background: #fff;
+}
+
+.boton {
+  display: block;
+  width: 100%;
+  min-height: 2.9rem;
+  padding: 0.7rem 1rem;
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  text-decoration: none;
+  color: #fff;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.08s ease;
+}
+
+.boton:active {
+  transform: translateY(1px);
+}
+
+.boton:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.boton-verde {
+  background: var(--teal);
+}
+
+.boton-verde:hover {
+  background: var(--teal-dark);
+}
+
+.boton-rojo {
+  background: var(--crimson-dark);
+}
+
+.boton-rojo:hover {
+  background: #861f18;
+}
+
+.rol-enlace {
+  align-self: center;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.92rem;
+  color: var(--crimson-dark);
+  text-decoration: none;
+}
+
+.rol-enlace:hover,
+.rol-enlace:focus-visible {
+  text-decoration: underline;
+}
+
+/* ---------- Ranking y Cómo jugar ---------- */
+
+.inicio-atajos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.atajo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 1.1rem 0.75rem;
+  font-size: 1.15rem;
+  text-decoration: none;
+  color: #6b4a1d;
+  background: #f1e5c8;
+  border-radius: var(--radius);
+  transition: background-color 0.15s ease;
+}
+
+.atajo:hover,
+.atajo:focus-visible {
+  background: #ead9b0;
+}
+
+.atajo-icono {
+  width: 1.7rem;
+  height: 1.7rem;
+  color: #9a6a12;
+}
+
+/* ---------- Cómo jugar (sección de la misma página) ---------- */
+
+.como-jugar {
+  margin-top: 2rem;
+  padding: 1.4rem 1.25rem;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  scroll-margin-top: 1rem;
+}
+
+.como-jugar h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.35rem;
+  color: var(--crimson-dark);
+}
+
+.como-jugar ol {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding-left: 1.3rem;
+  color: var(--ink-muted);
+  line-height: 1.5;
+}
+
+.como-jugar strong {
+  color: var(--ink);
+}
+
+/* ---------- Pie ---------- */
+
+.inicio-pie {
+  margin-top: 2rem;
+  padding-top: 1.25rem;
+  text-align: center;
+  font-size: 0.95rem;
+  color: var(--ink-muted);
+  border-top: 1px solid var(--border);
+}

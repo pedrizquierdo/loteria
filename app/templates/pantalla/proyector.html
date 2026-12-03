@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pantalla · Sala {{ code }} · Lotería Mexicana</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pantalla.css') }}">
+</head>
+<body
+  class="proyector"
+  data-pantalla
+  data-game-code="{{ code }}"
+  data-state-url="{{ url_for('game.estado', code=code) }}"
+  data-room-url="{{ url_for('salas.estado_sala', code=code) }}"
+  data-img-base="{{ url_for('static', filename='images/cartas/') }}"
+  data-join-path="{{ join_path }}"
+>
+  <div class="guirnalda" aria-hidden="true"></div>
+
+  <header class="barra-sup">
+    <div class="marca"><span aria-hidden="true">★</span> Lotería Mexicana</div>
+    <div class="sala-info">
+      Sala <strong>{{ code }}</strong>
+      <span class="sep" aria-hidden="true">·</span>
+      <span><strong data-jugadores>0</strong> jugadores</span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span>Figura: <strong data-figura>—</strong></span>
+    </div>
+    <div class="acciones-sup">
+      <a class="boton-pantalla" href="{{ panel_url }}" target="_blank" rel="noopener">Panel del profesor (iniciar partida)</a>
+      <button type="button" class="boton-pantalla" data-pantalla-completa>Pantalla completa (F)</button>
+    </div>
+  </header>
+
+  <main class="escenario">
+    <!-- Antes de empezar: código gigante y lista de jugadores. -->
+    <section class="fase fase-espera" data-fase-espera>
+      <p class="unete-pre">Entra desde tu celular a</p>
+      <p class="unete-url" data-join-url>—</p>
+      <p class="unete-pre">y escribe el código</p>
+      <div class="codigo-gigante" aria-label="Código de la sala {{ code }}">
+        {% for letra in code %}<span>{{ letra }}</span>{% endfor %}
+      </div>
+      <p class="lobby-vacio" data-lobby-vacio>Esperando a que se unan los jugadores…</p>
+      <ul class="lobby" data-lobby aria-label="Jugadores en la sala"></ul>
+    </section>
+
+    <!-- Durante la partida: carta actual en grande e historial. -->
+    <section class="fase fase-juego" data-fase-juego hidden>
+      <div class="carta-grande" data-carta-caja>
+        <img data-carta-img alt="" width="560" height="1003" hidden>
+        <div class="carta-reverso" data-carta-reverso aria-hidden="true">?</div>
+      </div>
+
+      <div class="lateral">
+        <div class="ganador-franja" data-ganador-franja hidden></div>
+
+        <div class="carta-info">
+          <span class="orden" data-orden>Carta 0 de 54</span>
+          <h1 class="nombre" data-nombre aria-live="polite">¡Comienza la partida!</h1>
+        </div>
+
+        <div class="historial">
+          <h2>Últimas cartas</h2>
+          <ol class="historial-lista" data-historial></ol>
+          <p class="historial-vacio" data-historial-vacio>Aún no hay cartas anteriores.</p>
+        </div>
+
+        <div class="progreso">
+          <div class="progreso-barra" aria-hidden="true"><span data-progreso></span></div>
+          <span class="progreso-texto" data-restantes>54 por cantar</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="conexion" data-conexion role="status" hidden></aside>
+
+  <canvas class="confeti" data-confeti hidden aria-hidden="true"></canvas>
+
+  <div class="victoria" data-victoria hidden role="dialog" aria-modal="true" aria-labelledby="victoria-titulo">
+    <div class="victoria-rayos" aria-hidden="true"></div>
+    <div class="victoria-contenido">
+      <p class="victoria-pre">¡Tenemos ganador!</p>
+      <h2 class="victoria-titulo" id="victoria-titulo" data-victoria-titulo></h2>
+      <p class="victoria-nombre" data-victoria-nombre></p>
+      <p class="victoria-figura" data-victoria-figura></p>
+      <button type="button" class="victoria-cerrar" data-victoria-cerrar>Cerrar (Esc)</button>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/comun.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/pantalla.js') }}" defer></script>
+</body>
+</html>

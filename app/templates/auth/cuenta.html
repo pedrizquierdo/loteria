@@ -26,9 +26,13 @@
       </div>
     </dl>
 
-    <form method="post" action="{{ url_for('auth.logout') }}">
-      <button type="submit" class="btn btn-outline btn-block">Cerrar sesión</button>
-    </form>
+    <div class="stack-form">
+      <a href="{{ url_for('main.index') }}" class="btn btn-primary btn-block">Volver al inicio</a>
+
+      <form method="post" action="{{ url_for('auth.logout') }}">
+        <button type="submit" class="btn btn-outline btn-block">Cerrar sesión</button>
+      </form>
+    </div>
   </article>
 </section>
 {% endblock %}
