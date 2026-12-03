@@ -83,8 +83,42 @@
     terminada: "Esta partida ya terminó. Aquí puedes consultar tu tablero asignado.",
   };
 
+  // Set (no objeto): un objeto {} haría que nombres como "constructor" o
+  // "toString" parezcan ya existentes por heredar de Object.prototype.
+  var nombresPrevios = new Set(
+    elLista
+      ? Array.prototype.map.call(elLista.children, function (li) {
+          return li.textContent.trim();
+        })
+      : []
+  );
+
+  function actualizarLobby(nombres) {
+    if (!elLista) {
+      return;
+    }
+    var actuales = new Set(nombres.map(String));
+    elLista.textContent = "";
+    actuales.forEach(function (nombre) {
+      var li = document.createElement("li");
+      li.className = "player-chip" + (nombresPrevios.has(nombre) ? "" : " is-new");
+      li.textContent = nombre;
+      elLista.appendChild(li);
+    });
+    nombresPrevios = actuales;
+
+    var hay = actuales.size > 0;
+    elLista.classList.toggle("is-hidden", !hay);
+    if (elVacio) {
+      elVacio.classList.toggle("is-hidden", hay);
+    }
+    if (elConteo) {
+      elConteo.textContent = String(actuales.size);
+    }
+  }
+
   function aplicarEstado(datos) {
-    if (elConteo && typeof datos.players_count === "number") {
+    if (elConteo && typeof datos.players_count === "number" && rol !== "profesor") {
       elConteo.textContent = String(datos.players_count);
     }
 
@@ -109,19 +143,8 @@
       elDificultad.textContent = datos.difficulty_label;
     }
 
-    if (rol === "profesor" && elLista && Array.isArray(datos.players)) {
-      elLista.textContent = "";
-      datos.players.forEach(function (nombre) {
-        var li = document.createElement("li");
-        li.className = "player-chip";
-        li.textContent = nombre;
-        elLista.appendChild(li);
-      });
-      var hayJugadores = datos.players.length > 0;
-      elLista.classList.toggle("is-hidden", !hayJugadores);
-      if (elVacio) {
-        elVacio.classList.toggle("is-hidden", hayJugadores);
-      }
+    if (rol === "profesor" && Array.isArray(datos.players)) {
+      actualizarLobby(datos.players);
     }
 
     if (rol === "jugador" && elBannerAlumno && datos.status) {

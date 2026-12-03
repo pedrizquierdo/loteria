@@ -1,4 +1,4 @@
-"""Pantalla grande del profesor para el proyector (SCRUM-20).
+"""Pantalla grande del profesor para el proyector.
 
 Es solo lectura y pública (igual que `GET /api/games/<code>/state`): el
 profesor la abre en el proyector y sigue controlando la partida desde su
@@ -31,4 +31,5 @@ def proyector(code):
         "pantalla/proyector.html",
         code=partida.code,
         join_path=url_for("salas.unirse"),
+        panel_url=url_for("panel.control", code=partida.code),
     )

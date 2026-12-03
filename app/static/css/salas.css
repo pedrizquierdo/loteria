@@ -750,6 +750,11 @@ body {
   font-size: 0.92rem;
 }
 
+.player-chip.is-new {
+  border-color: var(--teal);
+  background: var(--info-bg);
+}
+
 .empty-state {
   margin: 0;
   padding: 1.15rem;
