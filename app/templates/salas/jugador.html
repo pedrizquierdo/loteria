@@ -1,0 +1,109 @@
+{% extends "salas/base.html" %}
+
+{% block title %}Sala {{ sala.code }} · Tu tablero{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/tablero.css') }}">
+{% endblock %}
+
+{% block content %}
+<section class="player-layout juego" data-juego data-game-code="{{ sala.code }}"
+  data-state-url="{{ url_for('game.estado', code=sala.code) }}"
+  data-claim-url="{{ url_for('game.cantar_loteria', code=sala.code) }}"
+  data-img-base="{{ url_for('static', filename='images/cartas/') }}"
+  data-join-url="{{ url_for('salas.unirse', code=sala.code) }}" data-board-id="{{ tablero.id }}"
+  data-player="{{ jugador }}" data-status="{{ sala.status }}">
+  <article class="card player-header-card">
+    <div class="player-header-top">
+      <div>
+        <span class="eyebrow">Sala {{ sala.code }}</span>
+        <h1 class="player-title">{{ jugador }}</h1>
+      </div>
+      <span class="status-pill status-{{ sala.status }}" data-estado-pill>{{ sala.status_label }}</span>
+    </div>
+
+    <div class="player-meta-row">
+      <span class="meta-chip">Figura: <strong data-figura>{{ sala.figure_label }}</strong></span>
+      <span class="meta-chip">
+        Jugadores: <strong data-jugadores>{{ sala.players_count }}</strong>
+      </span>
+      <span class="meta-chip">Anfitrión: <strong>{{ sala.host }}</strong></span>
+    </div>
+
+    <div class="status-banner status-banner-{{ sala.status }}" role="status" data-banner>
+      {% if sala.status == "espera" %}
+      Ya estás dentro de la sala. Esperando a que el profesor inicie la partida…
+      {% elif sala.status == "en_juego" %}
+      ¡La partida está en juego! Presta atención a las cartas que cante tu profesor.
+      {% else %}
+      Esta partida ya terminó. Aquí puedes consultar tu tablero asignado.
+      {% endif %}
+    </div>
+  </article>
+
+  <article class="card cantada" aria-live="polite">
+    <div class="cantada-thumb" data-cantada-thumb>
+      <img alt="" width="560" height="1003" hidden data-cantada-img>
+      <span class="cantada-vacia" data-cantada-vacia aria-hidden="true">?</span>
+    </div>
+    <div class="cantada-texto">
+      <span class="eyebrow">Carta actual</span>
+      <strong class="cantada-nombre" data-cantada-nombre>Aún no sale ninguna carta</strong>
+      <span class="cantada-orden" data-cantada-orden></span>
+    </div>
+  </article>
+
+  <article class="card board-card">
+    <div class="board-head">
+      <h2 class="section-title">Tu tablero</h2>
+      <p class="board-hint" data-figura-desc>{{ sala.figure_description }}</p>
+      <p class="board-hint board-hint-tip">Toca una carta para ponerle su frijol cuando la canten.</p>
+    </div>
+
+    <div class="tablero" role="group" aria-label="Tablero de 16 cartas de Lotería" data-tablero>
+      {% for casilla in tablero.cards %}
+      <button type="button" class="casilla{% if casilla.marked %} is-marked{% endif %}"
+        data-card-id="{{ casilla.card.id }}" data-position="{{ casilla.position }}" data-name="{{ casilla.card.name }}"
+        data-marked-server="{{ 1 if casilla.marked else 0 }}" aria-pressed="{{ 'true' if casilla.marked else 'false' }}"
+        aria-label="{{ casilla.card.name }}, número {{ casilla.card.id }}">
+        <img src="{{ url_for('static', filename='images/cartas/' ~ casilla.card.id ~ '.webp') }}" alt="" width="560"
+          height="1003" decoding="async">
+        <span class="casilla-frijol" aria-hidden="true"></span>
+      </button>
+      {% endfor %}
+    </div>
+  </article>
+
+  <div class="room-footer-actions">
+    <a href="{{ url_for('salas.unirse') }}" class="btn btn-ghost">Entrar a otra sala</a>
+    <a href="{{ url_for('salas.inicio') }}" class="text-link">Volver al inicio</a>
+  </div>
+
+  <div class="barra-loteria" data-barra>
+    <p class="aviso" role="status" aria-live="polite" data-aviso hidden></p>
+    <button type="button" class="boton-loteria" data-loteria disabled>
+      <span class="boton-loteria-texto">¡Lotería!</span>
+      <span class="boton-loteria-sub" data-loteria-sub>Esperando a que inicie la partida</span>
+    </button>
+  </div>
+
+  <canvas class="confeti" data-confeti hidden aria-hidden="true"></canvas>
+
+  <div class="victoria" data-victoria hidden role="dialog" aria-modal="true" aria-labelledby="victoria-titulo">
+    <div class="victoria-caja">
+      <span class="victoria-emoji" aria-hidden="true" data-victoria-icono>🎉</span>
+      <h2 class="victoria-titulo" id="victoria-titulo" data-victoria-titulo>¡Lotería!</h2>
+      <p class="victoria-texto" data-victoria-texto></p>
+      <div class="victoria-acciones">
+        <button type="button" class="btn btn-primary" data-victoria-cerrar>Ver mi tablero</button>
+        <a class="btn btn-ghost" href="/ranking">Ranking</a>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/comun.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/jugador.js') }}" defer></script>
+{% endblock %}

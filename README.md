@@ -2,7 +2,7 @@
 
 Proyecto final de la materia de DevOps. El profesor "canta" las cartas desde un panel y los alumnos juegan desde el celular en tiempo real.
 
-> Estado actual: esqueleto inicial. Todavía no hay lógica del juego ni modelos de base de datos.
+> Estado actual: ya existen la lógica del juego (`app/game/`) y los modelos de base de datos (`app/models.py`).
 
 ## Stack
 
@@ -44,6 +44,54 @@ docker compose up --build
 Para detener: `docker compose down` (agrega `-v` para borrar también los datos de la base).
 
 > **macOS:** el puerto 5000 lo ocupa *AirPlay Receiver*. Pon `APP_PORT=5001` en tu `.env` y entra a <http://localhost:5001> (o desactiva AirPlay Receiver en Ajustes del Sistema).
+
+## Pruebas y requisitos de entorno
+
+Las pruebas de base de datos ejecutan `TRUNCATE` sobre las tablas de juego, por lo que están aisladas de desarrollo y producción:
+
+- **`TEST_DATABASE_URL` obligatoria:** debe definirse explícitamente apuntando a una base de datos PostgreSQL desechable (`loteria_test`, `test_*`, `*_test` o `*-test`) en host local/CI (`localhost`, `127.0.0.1`, `::1`, `db`, `postgres`, `postgresql`). Nunca hace fallback a `DATABASE_URL` y rechaza coincidir con ella en host, puerto y nombre de base.
+- **`APP_ENV`:** no se permiten pruebas con `APP_ENV=production` o `prod`.
+- **Dependencias de pruebas:** se instalan desde `requirements-dev.txt` (`pytest`, además de `requirements.txt`).
+- **Producción y TLS:** en `APP_ENV=production`, `SECRET_KEY` debe tener al menos 32 caracteres no triviales y `DATABASE_URL` debe ser un DSN PostgreSQL válido con `sslmode=verify-full` para bases remotas (ver [docs/deploy/PRODUCTION.md](docs/deploy/PRODUCTION.md)).
+
+## Despliegue a producción y CI/CD
+
+- **Arquitectura oficial autorizada (objetivo cero cargos):** el profesor confirmó que AWS y Azure eran opciones sugeridas (no obligatorias) y autorizó **Railway Free** (Docker + Flask + Gunicorn, dominio `https://loteria-production-21fd2f4c.up.railway.app`, healthcheck `/health`) + **Neon Free** (PostgreSQL 16 administrado con TLS `sslmode=verify-full`), manteniendo PostgreSQL en Docker para desarrollo y pruebas locales.
+- **Estado actual:** despliegue inicial en Railway, 7 tablas, 54 cartas, `/health` público y desactivación del autodeploy directo ya comprobados; el pipeline CD (`.github/workflows/deploy.yml`) y el rollback aún no han sido demostrados en ejecución real.
+- **Pre-deploy en Railway:** `/bin/sh -c "flask --app run init-db && flask --app run seed-cards"`.
+- **Guía completa:** consulta [docs/deploy/PRODUCTION.md](docs/deploy/PRODUCTION.md) (variables reales, `RAILWAY_TOKEN`, `RAILWAY_PROJECT_ID`, concurrencia, rollback con `git revert` y limitaciones del plan gratuito) y [docs/deploy/LOAD_TESTING.md](docs/deploy/LOAD_TESTING.md) para métricas de capacidad.
+
+## Base de datos
+
+Con la base levantada, crea las tablas y carga las 54 cartas (ambos comandos son idempotentes):
+
+```bash
+flask --app run init-db      # crea las tablas que falten, sin borrar datos
+flask --app run seed-cards   # carga las 54 cartas (id = número de carta)
+```
+
+Dentro del contenedor:
+
+```bash
+docker compose exec app flask --app run init-db
+docker compose exec app flask --app run seed-cards
+```
+
+Tablas:
+
+- `users`: usuarios (`profesor` o `jugador`).
+- `cards`: las 54 cartas; el id es el número de la carta.
+- `games`: partidas (código, figura, dificultad, modo, estado y semilla del mazo).
+- `boards`: tablero de cada jugador en una partida, con su semilla.
+- `board_cards`: las 16 cartas de cada tablero, su posición y si están marcadas.
+- `called_cards`: cartas cantadas en cada partida, en orden.
+- `winners`: ganadores de cada partida y la figura con que ganaron.
+
+## Salas, panel del profesor y acceso rápido desde el celular
+
+- Las pantallas de `/salas/` permiten crear salas con código de 6 caracteres (`/salas/crear`) y unirse desde el celular (`/salas/unirse`).
+- **Panel del profesor (`/panel/` y `/panel/<code>`):** para usar el panel de control en vivo, el profesor debe registrarse primero en `/auth/registro` (con rol `profesor`) e iniciar sesión en `/auth/login`. Todas las rutas de `/panel/*` exigen sesión real y verifican que la partida pertenezca al profesor autenticado (`host_id`).
+- **Limitación conocida (acceso rápido en salón):** si un alumno se une con un apodo nuevo (sin cuenta registrada en `/auth/registro`), entra directo con solo escribir su nombre para agilizar la dinámica en clase; si otro alumno escribe ese mismo apodo sin contraseña, podrá recuperar ese tablero. En cambio, si el nombre pertenece a una cuenta registrada con contraseña real (`/auth/registro`), `/salas/crear` y `/salas/unirse` exigen haber iniciado sesión previamente (`/auth/login`) para evitar suplantación.
 
 ## Estructura de carpetas
 
