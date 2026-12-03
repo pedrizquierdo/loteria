@@ -136,11 +136,11 @@ def estado_panel(partida):
         }
         for c in cantadas
     ]
-    jugadores = [t.user.username for t in tableros]
+    jugadores = [t.user.nombre_visible for t in tableros]
 
     return {
         "code": partida.code,
-        "host": partida.host.username,
+        "host": partida.host.nombre_visible,
         "status": partida.status,
         "status_label": ETIQUETAS_ESTADO.get(partida.status, partida.status),
         "figure": partida.figure,
@@ -160,7 +160,7 @@ def estado_panel(partida):
         "remaining": TOTAL_CARTAS - len(lista_cantadas),
         "winner": (
             {
-                "username": ganador.user.username,
+                "username": ganador.user.nombre_visible,
                 "figure": ganador.figure,
                 "figure_label": ETIQUETAS_FIGURA.get(ganador.figure, ganador.figure),
                 "won_at": ganador.won_at.isoformat(),

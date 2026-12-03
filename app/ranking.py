@@ -55,12 +55,13 @@ def obtener_ranking(figura=None, limite=LIMITE_POR_DEFECTO):
 
     conteo = func.count(Winner.id).label("wins")
     ultima = func.max(Winner.won_at).label("last_won_at")
+    nombre_visible = func.coalesce(User.display_name, User.username).label("username")
 
     consulta = (
-        select(User.username, conteo, ultima)
+        select(nombre_visible, conteo, ultima)
         .join(Winner, Winner.user_id == User.id)
-        .group_by(User.id, User.username)
-        .order_by(conteo.desc(), ultima.asc(), User.username.asc())
+        .group_by(User.id, User.display_name, User.username)
+        .order_by(conteo.desc(), ultima.asc(), nombre_visible.asc())
         .limit(limite_val)
     )
     if figura_val is not None:
@@ -95,7 +96,7 @@ def obtener_victorias_recientes(figura=None, limite=15):
     registros = db.session.scalars(consulta).all()
     return [
         {
-            "username": r.user.username,
+            "username": r.user.nombre_visible,
             "game_code": r.game.code,
             "figure": r.figure,
             "figure_label": ETIQUETAS_FIGURA.get(r.figure, r.figure),

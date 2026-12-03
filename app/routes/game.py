@@ -14,25 +14,26 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from app.auth import (
-    puede_usar_tablero,
+    accesos_invitado,
     require_host,
     require_player,
-    require_player_o_invitado,
+    tablero_de_sesion,
+    usuario_actual,
 )
 from app.db import db
 from app.errors import ApiError, respuesta_de_error
-from app.game import DIFICULTADES, barajar_mazo, generar_tablero, validar_victoria
+from app.game import DIFICULTADES, barajar_mazo, validar_victoria
 from app.game.constantes import CARTAS
 from app.models import (
     DIFICULTADES_VALIDAS,
     FIGURAS,
     MODOS,
     Board,
-    BoardCard,
     CalledCard,
     Game,
     Winner,
 )
+from app.salas import incorporar_jugador
 
 bp = Blueprint("game", __name__, url_prefix="/api/games")
 bp.register_error_handler(ApiError, respuesta_de_error)
@@ -167,7 +168,7 @@ def _tablero_json(partida, tablero):
 
 def _ganador_json(ganador):
     return {
-        "username": ganador.user.username,
+        "username": ganador.user.nombre_visible,
         "board_id": ganador.board_id,
         "figure": ganador.figure,
         "won_at": ganador.won_at.isoformat(),
@@ -299,25 +300,8 @@ def unirse(code):
     # El candado serializa las uniones a la misma partida: así un doble clic
     # del mismo jugador no crea dos tableros.
     partida = _buscar_partida(code, bloquear=True)
-    tablero = (
-        db.session.query(Board).filter_by(game_id=partida.id, user_id=g.user.id).one_or_none()
-    )
-    if tablero is not None:
-        db.session.commit()
-        return jsonify(_tablero_json(partida, tablero))
-    if partida.status == "terminada":
-        raise ApiError(409, "La partida ya terminó.")
-
-    semilla = secrets.randbelow(_MAX_SEMILLA)
-    db.session.flush()  # asegura g.user.id si el usuario es nuevo
-    tablero = Board(game_id=partida.id, user_id=g.user.id, seed=semilla)
-    tablero.cards = [
-        BoardCard(card_id=carta, position=posicion)
-        for posicion, carta in enumerate(generar_tablero(semilla))
-    ]
-    db.session.add(tablero)
-    db.session.commit()
-    return jsonify(_tablero_json(partida, tablero)), 201
+    tablero, creado = incorporar_jugador(partida, g.user)
+    return jsonify(_tablero_json(partida, tablero)), 201 if creado else 200
 
 
 @bp.get("/<code>/state")
@@ -327,8 +311,10 @@ def estado(code):
 
 
 @bp.post("/<code>/claim")
-@require_player_o_invitado
 def cantar_loteria(code):
+    usuario = usuario_actual()
+    if usuario is None and not accesos_invitado():
+        raise ApiError(401, "Debes iniciar sesión o entrar a la sala para continuar.")
     datos = _json_body()
     marcadas = datos.get("marcadas")
     if not isinstance(marcadas, list) or not all(type(m) is int for m in marcadas):
@@ -341,11 +327,8 @@ def cantar_loteria(code):
     if partida.status == "terminada":
         raise ApiError(409, "La partida ya terminó.")
     _exigir_en_juego(partida)
-    tablero = (
-        db.session.query(Board).filter_by(game_id=partida.id, user_id=g.user.id).one_or_none()
-    )
-    # Un invitado solo reclama con el tablero que obtuvo desde este navegador.
-    if tablero is None or not puede_usar_tablero(tablero):
+    tablero = tablero_de_sesion(partida, usuario)
+    if tablero is None:
         raise ApiError(404, "No tienes tablero en esta partida; únete primero.")
 
     cartas_tablero = [c.card_id for c in tablero.cards]  # ordenadas por posición
@@ -360,9 +343,13 @@ def cantar_loteria(code):
     for casilla in tablero.cards:
         casilla.marked = casilla.card_id in marcas
     ganador = Winner(
-        game_id=partida.id, user_id=g.user.id, board_id=tablero.id, figure=partida.figure
+        game_id=partida.id, user_id=tablero.user_id, board_id=tablero.id, figure=partida.figure
     )
     db.session.add(ganador)
     partida.status = "terminada"
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError as exc:
+        db.session.rollback()
+        raise ApiError(409, "La partida ya terminó.") from exc
     return jsonify({"valid": True, "winner": _ganador_json(ganador), **_estado_json(partida)})

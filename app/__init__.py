@@ -1,9 +1,16 @@
 import mimetypes
 
 from flask import Flask
+from flask.sessions import SecureCookieSessionInterface
 
 from app.db import db
 from config import DevelopmentConfig, ProductionConfig, TestingConfig, get_config
+
+
+class LoteriaSessionInterface(SecureCookieSessionInterface):
+    """Separa la firma de sesiones nuevas de las aceptadas por binarios anteriores."""
+
+    salt = "loteria-session-v3"
 
 
 def create_app(config_class=None):
@@ -13,6 +20,7 @@ def create_app(config_class=None):
 
     app = Flask(__name__)
     app.config.from_object(config_class)
+    app.session_interface = LoteriaSessionInterface()
 
     if getattr(config_class, "IS_PRODUCTION", False) or (
         isinstance(config_class, type) and issubclass(config_class, ProductionConfig)
